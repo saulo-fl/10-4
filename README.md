@@ -97,3 +97,7 @@ restarts it within 3 minutes.
 - The watchdog's restart notification needs an external notifier script (`$notify`). If it is
   missing, the restart still happens without a notice.
 - Language (`es`) and model (`small`) are hard-coded in `quiron_listen.py`.
+
+## License
+
+[MIT](LICENSE)
