@@ -60,6 +60,7 @@ WM_CHAR = 0x0102
 WM_KEYDOWN = 0x0100
 WM_KEYUP = 0x0101
 VK_RETURN = 0x0D
+VK_SHIFT = 0x10
 
 HOTKEYS = [
     (1, MOD_NOREPEAT, VK_PAUSE, "Pause", [VK_PAUSE]),
@@ -428,6 +429,12 @@ def inject_text(text: str, term_hwnd: int) -> bool:
     inner = find_inner_input_hwnd(term_hwnd)
     log(f"injecting into hwnd={inner} (top={term_hwnd})")
     try:
+        # Windows Terminal drops the first WM_CHAR that arrives right after it gets focus
+        # (measured: "Muy bien" -> "uy bien"). A Shift press sent by message before the
+        # text types nothing and absorbs that drop.
+        user32.PostMessageW(inner, WM_KEYDOWN, VK_SHIFT, 1 | (0x2A << 16))
+        user32.PostMessageW(inner, WM_KEYUP, VK_SHIFT, 1 | (0x2A << 16) | (1 << 30) | (1 << 31))
+        time.sleep(0.05)
         for ch in text:
             user32.PostMessageW(inner, WM_CHAR, ord(ch), 0)
         # Submit fix: a bare WM_KEYDOWN VK_RETURN (lParam=0) is treated by the TUI
@@ -463,7 +470,8 @@ def transcribe(audio_int16: np.ndarray) -> str:
     t0 = time.time()
     segments, _ = model.transcribe(audio_f32, language=WHISPER_LANG, beam_size=1)
     text = " ".join(s.text.strip() for s in segments).strip()
-    log(f"transcribe {len(audio_f32)/SAMPLE_RATE:.2f}s -> '{text}' ({time.time()-t0:.2f}s)")
+    # No text in the log: dictated words only live in the terminal (privacy, 2026-12-08).
+    log(f"transcribe {len(audio_f32)/SAMPLE_RATE:.2f}s -> {len(text)} chars ({time.time()-t0:.2f}s)")
     return text
 
 
