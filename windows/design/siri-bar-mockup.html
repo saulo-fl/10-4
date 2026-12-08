@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Quirón — barra de dictado (mockup actual)</title>
+<style>
+  :root{
+    --rec:#3B82F6;   /* grabando  */
+    --proc:#6b7280;  /* procesando */
+    --sent:#22c55e;  /* enviado   */
+    --error:#ef4444; /* error     */
+    --accent:var(--rec);
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  /* fondo falso de escritorio solo para que se lea la pill translúcida */
+  body{
+    font-family:"Segoe UI",system-ui,sans-serif;
+    background:
+      radial-gradient(1200px 800px at 70% 20%, #1b2440, #0b0f1a 60%),
+      #0b0f1a;
+    color:#e5e7eb;display:flex;align-items:flex-end;justify-content:center;
+    min-height:100vh;padding-bottom:80px;overflow:hidden;
+  }
+
+  /* === LA BARRA === (anclada abajo-centro, siempre visible) */
+  .indicator{
+    display:flex;flex-direction:column;align-items:center;gap:8px;
+    padding:12px 22px;border-radius:20px;
+    background:rgba(15,18,28,.82);
+    backdrop-filter:blur(14px);
+    box-shadow:0 10px 40px rgba(0,0,0,.55), inset 0 0 0 1px rgba(255,255,255,.06);
+  }
+
+  .banner{display:flex;align-items:center;gap:8px;font-size:13px;letter-spacing:.2px}
+  .banner .tag{color:#9ca3af;font-weight:600;text-transform:uppercase;font-size:11px}
+  .banner .dest{color:#fff;font-weight:600;display:flex;align-items:center;gap:6px}
+  .banner .dest .star{color:var(--accent)}
+  .banner.blink .dest .star{animation:blink .35s steps(1) 0s 6}
+  @keyframes blink{50%{opacity:.15}}
+
+  .waveform{display:flex;align-items:center;gap:3px;height:52px}
+  .bar{width:5px;border-radius:3px;background:var(--accent);height:2px;
+       transition:background .25s ease}
+
+  .controls{position:fixed;top:18px;left:50%;transform:translateX(-50%);
+    display:flex;gap:8px;background:rgba(0,0,0,.4);padding:8px 10px;border-radius:12px}
+  .controls button{cursor:pointer;border:0;border-radius:8px;padding:7px 12px;
+    font-size:12px;font-weight:600;color:#0b0f1a;background:#e5e7eb}
+  .controls .hint{color:#9ca3af;font-size:11px;align-self:center;margin-left:6px;font-weight:400}
+</style>
+</head>
+<body>
+
+  <div class="controls">
+    <button onclick="setState('rec')">Grabando</button>
+    <button onclick="setState('proc')">Procesando</button>
+    <button onclick="setState('sent')">Enviado</button>
+    <button onclick="setState('error')">Sin destino</button>
+    <span class="hint">← prueba los estados</span>
+  </div>
+
+  <div class="indicator" id="ind">
+    <div class="banner" id="banner">
+      <span class="tag">▶ Dictando a</span>
+      <span class="dest"><span class="star">✳</span><span id="destName">Spanish greeting test</span></span>
+    </div>
+    <div class="waveform" id="wave"></div>
+  </div>
+
+<script>
+  const NUM_BARS = 40, MAX_H = 48;
+  const wave = document.getElementById('wave');
+  const ind  = document.getElementById('ind');
+  const banner = document.getElementById('banner');
+  const bars = [];
+  for(let i=0;i<NUM_BARS;i++){
+    const b=document.createElement('div');b.className='bar';wave.appendChild(b);bars.push(b);
+  }
+
+  let state='rec';
+  function setState(s){
+    state=s;
+    const c = getComputedStyle(document.documentElement).getPropertyValue('--'+s).trim();
+    document.documentElement.style.setProperty('--accent', c);
+    if(s==='rec'){ banner.classList.remove('blink'); void banner.offsetWidth; banner.classList.add('blink'); }
+    if(s==='error'){ document.getElementById('destName').textContent='—  sin terminal destino'; }
+    else { document.getElementById('destName').textContent='Spanish greeting test'; }
+  }
+
+  // animación: simula voz con varias sinusoides + ruido suavizado
+  let t=0;
+  function tick(){
+    t+=0.08;
+    for(let i=0;i<NUM_BARS;i++){
+      let h;
+      if(state==='rec'){
+        const env = Math.sin(t*1.7 + i*0.35)*0.5 + Math.sin(t*0.6 + i*0.12)*0.3;
+        const noise = (Math.random()-0.5)*0.25;
+        h = Math.max(2, (Math.abs(env)+noise) * MAX_H);
+      } else if(state==='sent'){
+        h = (Math.sin(t*4)*0.5+0.5) * 10 + 4;   // pulso suave verde
+      } else {
+        h = 3; // proc / error: casi planas
+      }
+      bars[i].style.height = h.toFixed(1)+'px';
+    }
+    requestAnimationFrame(tick);
+  }
+  setState('rec'); tick();
+</script>
+</body>
+</html>

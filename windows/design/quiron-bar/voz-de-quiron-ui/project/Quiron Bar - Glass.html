@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Quirón — Glass</title>
+<style>
+  :root{
+    --rec:#3B82F6;
+    --proc:#9aa3b2;
+    --sent:#22c55e;
+    --error:#ef4444;
+    --accent:var(--rec);
+    --accent-soft:color-mix(in oklab, var(--accent) 40%, transparent);
+    --accent-ghost:color-mix(in oklab, var(--accent) 18%, transparent);
+    --accent-light:color-mix(in oklab, var(--accent) 70%, white 30%);
+    --accent-dark:color-mix(in oklab, var(--accent) 70%, black 30%);
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;background:transparent}
+  body{
+    font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif;
+    color:#e5e7eb;
+    display:flex;align-items:flex-end;justify-content:center;
+    min-height:100vh;padding:0 0 28px;overflow:hidden;
+    -webkit-font-smoothing:antialiased;
+  }
+
+  /* preview controls */
+  .controls{
+    position:fixed;top:18px;left:50%;transform:translateX(-50%);
+    display:flex;gap:6px;background:rgba(10,12,18,.55);
+    padding:6px;border-radius:12px;backdrop-filter:blur(10px);
+    border:1px solid rgba(255,255,255,.06);font-family:inherit;
+  }
+  .controls button{
+    cursor:pointer;border:0;border-radius:8px;padding:7px 11px;
+    font-size:11.5px;font-weight:600;color:#e5e7eb;
+    background:rgba(255,255,255,.06);transition:background .18s;
+  }
+  .controls button:hover{background:rgba(255,255,255,.12)}
+  .controls button.active{background:#fff;color:#0b0f1a}
+  .controls .sep{width:1px;background:rgba(255,255,255,.08);margin:4px 2px}
+  .controls .hint{color:#6b7280;font-size:11px;align-self:center;padding:0 8px}
+
+  /* === LA BARRA: glass multi-capa === */
+  .indicator{
+    position:relative;
+    display:flex;flex-direction:column;align-items:stretch;gap:10px;
+    padding:12px 20px 13px;
+    border-radius:22px;
+    /* glass base */
+    background:
+      linear-gradient(180deg, rgba(255,255,255,.10) 0%, rgba(255,255,255,.02) 35%, rgba(255,255,255,0) 60%, rgba(0,0,0,.18) 100%),
+      linear-gradient(180deg, rgba(22,24,32,.55), rgba(10,12,18,.72));
+    backdrop-filter:blur(30px) saturate(200%);
+    -webkit-backdrop-filter:blur(30px) saturate(200%);
+    box-shadow:
+      /* rim light top */
+      0 1px 0 rgba(255,255,255,.18) inset,
+      0 0 0 .5px rgba(255,255,255,.08) inset,
+      /* shadow bottom inside */
+      0 -1px 0 rgba(0,0,0,.5) inset,
+      /* hairline border */
+      0 0 0 .5px rgba(255,255,255,.10),
+      /* drop shadows */
+      0 18px 50px -10px rgba(0,0,0,.65),
+      0 6px 20px -6px rgba(0,0,0,.5);
+    min-width:300px;
+    opacity:0;transform:translateY(12px) scale(.97);
+    animation:mount .48s cubic-bezier(.2,.85,.25,1) forwards;
+    overflow:hidden;
+  }
+  @keyframes mount{ to{opacity:1;transform:none} }
+
+  /* specular sheen sweep on entry */
+  .indicator::before{
+    content:"";position:absolute;inset:0;border-radius:inherit;
+    background:linear-gradient(115deg, transparent 30%, rgba(255,255,255,.12) 50%, transparent 70%);
+    transform:translateX(-100%);
+    animation:sheen 1.6s ease-out .25s 1;
+    pointer-events:none;
+  }
+  @keyframes sheen{
+    to{transform:translateX(100%)}
+  }
+
+  /* subtle inner accent wash */
+  .indicator::after{
+    content:"";position:absolute;inset:0;border-radius:inherit;
+    background:radial-gradient(ellipse at 50% 120%, var(--accent-ghost) 0%, transparent 60%);
+    pointer-events:none;
+    transition:background .4s ease;
+  }
+
+  .banner, .waveform{position:relative;z-index:1}
+
+  .banner{
+    display:flex;align-items:center;gap:8px;
+    font-size:12.5px;padding:0 2px;
+  }
+  .dot{
+    width:7px;height:7px;border-radius:50%;
+    background:radial-gradient(circle at 30% 30%, var(--accent-light), var(--accent) 60%, var(--accent-dark));
+    box-shadow:0 0 8px var(--accent-soft), 0 1px 0 rgba(0,0,0,.3) inset;
+    transition:background .35s ease;
+    flex-shrink:0;
+  }
+  .dot.pulse{animation:dotpulse 1.6s ease-in-out infinite}
+  @keyframes dotpulse{
+    0%,100%{box-shadow:0 0 8px var(--accent-soft),0 0 0 0 var(--accent-soft),0 1px 0 rgba(0,0,0,.3) inset}
+    50%{box-shadow:0 0 14px var(--accent-soft),0 0 0 5px transparent,0 1px 0 rgba(0,0,0,.3) inset}
+  }
+  .tag{
+    color:#a0a8b8;font-weight:500;font-size:11px;
+    letter-spacing:.05em;text-transform:uppercase;
+  }
+  .dest{
+    color:#fff;font-weight:600;
+    display:flex;align-items:center;gap:5px;margin-left:2px;
+    text-shadow:0 1px 0 rgba(0,0,0,.4);
+  }
+  .dest .star{
+    color:var(--accent);font-weight:700;font-size:11px;
+    transition:color .35s ease;
+  }
+  .banner.blink .dest{animation:dnameBlink .42s ease-in-out 3}
+  @keyframes dnameBlink{
+    0%,100%{opacity:1}
+    50%{opacity:.3}
+  }
+
+  .waveform{
+    display:flex;align-items:center;justify-content:center;
+    gap:2.5px;height:38px;
+  }
+  .bar{
+    width:2.5px;height:2px;border-radius:1.5px;
+    background:linear-gradient(180deg, var(--accent-light) 0%, var(--accent) 55%, var(--accent-dark) 100%);
+    transition:background .35s ease;
+    will-change:height;
+    box-shadow:0 1px 0 rgba(0,0,0,.25), 0 0 4px var(--accent-ghost);
+  }
+
+  .indicator[data-state="error"] .dot{animation:none}
+  .indicator[data-state="sent"] .dot{animation:none}
+  .indicator[data-state="proc"] .dot{animation:procdot 1.2s ease-in-out infinite}
+  @keyframes procdot{
+    0%,100%{opacity:.45}
+    50%{opacity:1}
+  }
+
+  .indicator[data-state="error"] .dest .star{animation:shakeStar .6s ease-in-out}
+  @keyframes shakeStar{
+    0%,100%{transform:translateX(0)}
+    25%{transform:translateX(-1.5px)}
+    75%{transform:translateX(1.5px)}
+  }
+
+  /* sent: ripple specular */
+  .indicator.flash::before{
+    transform:translateX(-100%);
+    animation:sheen .9s ease-out 1;
+  }
+</style>
+</head>
+<body>
+
+  <div class="controls">
+    <button data-s="rec" class="active">Grabando</button>
+    <button data-s="proc">Procesando</button>
+    <button data-s="sent">Enviado</button>
+    <button data-s="error">Sin destino</button>
+    <div class="sep"></div>
+    <button id="blinkBtn">Parpadeo</button>
+    <span class="hint">previsualizar estados</span>
+  </div>
+
+  <div class="indicator" id="ind" data-state="rec">
+    <div class="banner" id="banner">
+      <span class="dot pulse"></span>
+      <span class="tag">Dictando a</span>
+      <span class="dest"><span class="star">✳</span><span id="destName">Spanish greeting test</span></span>
+    </div>
+    <div class="waveform" id="wave"></div>
+  </div>
+
+<script>
+  const NUM_BARS = 40, MAX_H = 32;
+  const wave = document.getElementById('wave');
+  const ind  = document.getElementById('ind');
+  const banner = document.getElementById('banner');
+  const destName = document.getElementById('destName');
+
+  const bars = [];
+  const current = new Float32Array(NUM_BARS);
+  for(let i=0;i<NUM_BARS;i++){
+    const b=document.createElement('div');b.className='bar';
+    wave.appendChild(b);bars.push(b);
+  }
+
+  let state='rec';
+  function setState(s){
+    state=s;
+    ind.dataset.state=s;
+    const c = getComputedStyle(document.documentElement).getPropertyValue('--'+s).trim();
+    document.documentElement.style.setProperty('--accent', c);
+
+    if(s==='rec'){ destName.textContent='Spanish greeting test'; blink(); }
+    else if(s==='error'){ destName.textContent='— sin terminal destino'; }
+    else if(s==='sent'){
+      destName.textContent='Spanish greeting test';
+      ind.classList.remove('flash'); void ind.offsetWidth; ind.classList.add('flash');
+    }
+    else { destName.textContent='Spanish greeting test'; }
+
+    document.querySelectorAll('.controls [data-s]').forEach(b=>{
+      b.classList.toggle('active', b.dataset.s===s);
+    });
+  }
+
+  function blink(){
+    banner.classList.remove('blink');
+    void banner.offsetWidth;
+    banner.classList.add('blink');
+  }
+
+  document.querySelectorAll('.controls [data-s]').forEach(b=>{
+    b.addEventListener('click',()=>setState(b.dataset.s));
+  });
+  document.getElementById('blinkBtn').addEventListener('click',blink);
+
+  if(new URLSearchParams(location.search).has('embed')){
+    document.querySelector('.controls').style.display='none';
+  }
+  window.addEventListener('message',e=>{
+    if(!e.data) return;
+    if(e.data.type==='setState') setState(e.data.state);
+    if(e.data.type==='blink') blink();
+  });
+
+  // smoother waveform with longer release for "mercurio" feel
+  let t=0;
+  function tick(){
+    t+=0.05;
+    const mid = (NUM_BARS-1)/2;
+    for(let i=0;i<NUM_BARS;i++){
+      const dist = Math.abs(i-mid)/mid;
+      const envelope = Math.pow(1-dist, 0.55);
+      let target;
+      if(state==='rec'){
+        const a = Math.sin(t*1.9 + i*0.38)*0.45;
+        const b = Math.sin(t*0.8 + i*0.14)*0.32;
+        const noise = (Math.random()-0.5)*0.2;
+        target = Math.abs(a+b+noise)*envelope;
+      } else if(state==='proc'){
+        const phase = (t*3.5) % (NUM_BARS+8) - 4;
+        const d = i - phase;
+        target = Math.exp(-(d*d)*0.07) * 0.55 + 0.04;
+      } else if(state==='sent'){
+        target = (Math.sin(t*2.6 + i*0.12)*0.25 + 0.35) * envelope;
+      } else {
+        target = 0.05;
+      }
+      // softer lerp = more liquid
+      current[i] += (target - current[i]) * 0.24;
+      const h = Math.max(2, current[i]*MAX_H);
+      bars[i].style.height = h.toFixed(1)+'px';
+    }
+    requestAnimationFrame(tick);
+  }
+  tick();
+
+  setTimeout(blink, 260);
+</script>
+</body>
+</html>

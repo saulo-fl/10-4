@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Quirón Glass Overlay</title>
+<style>
+  :root{
+    --rec:#3B82F6; --proc:#9aa3b2; --sent:#22c55e; --error:#ef4444;
+    --accent:var(--rec);
+    --accent-soft:color-mix(in oklab, var(--accent) 40%, transparent);
+    --accent-ghost:color-mix(in oklab, var(--accent) 18%, transparent);
+    --accent-light:color-mix(in oklab, var(--accent) 70%, white 30%);
+    --accent-dark:color-mix(in oklab, var(--accent) 70%, black 30%);
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{width:100%;height:100%;background:#0c0e14;overflow:hidden;
+    font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif;
+    color:#e5e7eb;-webkit-font-smoothing:antialiased}
+
+  .indicator{
+    width:100%;height:100%;
+    display:flex;flex-direction:column;justify-content:center;gap:9px;
+    padding:11px 18px 12px;position:relative;overflow:hidden;
+    background:
+      linear-gradient(180deg, rgba(255,255,255,.10) 0%, rgba(255,255,255,.02) 35%, rgba(255,255,255,0) 60%, rgba(0,0,0,.18) 100%),
+      linear-gradient(180deg, rgba(28,30,40,.96), rgba(12,14,20,.98));
+    box-shadow:
+      0 1px 0 rgba(255,255,255,.18) inset,
+      0 0 0 .5px rgba(255,255,255,.08) inset,
+      0 -1px 0 rgba(0,0,0,.5) inset;
+  }
+  .indicator::after{
+    content:"";position:absolute;inset:0;pointer-events:none;
+    background:radial-gradient(ellipse at 50% 120%, var(--accent-ghost) 0%, transparent 60%);
+    transition:background .4s ease;
+  }
+
+  .banner{display:flex;align-items:center;gap:8px;font-size:12.5px;padding:0 2px;position:relative;z-index:1}
+  .dot{width:7px;height:7px;border-radius:50%;flex-shrink:0;
+    background:radial-gradient(circle at 30% 30%, var(--accent-light), var(--accent) 60%, var(--accent-dark));
+    box-shadow:0 0 8px var(--accent-soft), 0 1px 0 rgba(0,0,0,.3) inset;transition:background .35s ease}
+  .dot.pulse{animation:dotpulse 1.6s ease-in-out infinite}
+  @keyframes dotpulse{0%,100%{box-shadow:0 0 8px var(--accent-soft),0 1px 0 rgba(0,0,0,.3) inset}
+    50%{box-shadow:0 0 15px var(--accent-soft),0 1px 0 rgba(0,0,0,.3) inset}}
+  .tag{color:#a0a8b8;font-weight:500;font-size:11px;letter-spacing:.05em;text-transform:uppercase}
+  .dest{color:#fff;font-weight:600;display:flex;align-items:center;gap:5px;margin-left:2px;text-shadow:0 1px 0 rgba(0,0,0,.4);
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:230px}
+  .dest .star{color:var(--accent);font-weight:700;font-size:11px;transition:color .35s ease;flex-shrink:0}
+  .banner.blink .dest{animation:dnameBlink .42s ease-in-out 3}
+  @keyframes dnameBlink{0%,100%{opacity:1}50%{opacity:.3}}
+
+  .waveform{display:flex;align-items:center;justify-content:center;gap:2.5px;height:32px;position:relative;z-index:1}
+  .bar{width:2.5px;height:2px;border-radius:1.5px;transition:background .35s ease;will-change:height;
+    background:linear-gradient(180deg, var(--accent-light) 0%, var(--accent) 55%, var(--accent-dark) 100%);
+    box-shadow:0 1px 0 rgba(0,0,0,.25), 0 0 4px var(--accent-ghost)}
+
+  .indicator[data-state="proc"] .dot{animation:procdot 1.2s ease-in-out infinite}
+  @keyframes procdot{0%,100%{opacity:.45}50%{opacity:1}}
+  .indicator[data-state="error"] .dest .star{animation:shakeStar .6s ease-in-out}
+  @keyframes shakeStar{0%,100%{transform:translateX(0)}25%{transform:translateX(-1.5px)}75%{transform:translateX(1.5px)}}
+</style>
+</head>
+<body>
+  <div class="indicator" id="ind" data-state="rec">
+    <div class="banner" id="banner">
+      <span class="dot pulse" id="dot"></span>
+      <span class="tag">Dictando a</span>
+      <span class="dest"><span class="star">✳</span><span id="destName">Terminal</span></span>
+    </div>
+    <div class="waveform" id="wave"></div>
+  </div>
+<script>
+  const NUM_BARS = 40, MAX_H = 30;
+  const wave = document.getElementById('wave');
+  const ind  = document.getElementById('ind');
+  const banner = document.getElementById('banner');
+  const destName = document.getElementById('destName');
+  const bars = [], current = new Float32Array(NUM_BARS);
+  for(let i=0;i<NUM_BARS;i++){const b=document.createElement('div');b.className='bar';wave.appendChild(b);bars.push(b);}
+
+  let state='rec', extLevel=0, extTs=0;
+
+  // === API controlada desde Python (evaluate_js) ===
+  function qSetState(s){
+    state=s; ind.dataset.state=s;
+    const c=getComputedStyle(document.documentElement).getPropertyValue('--'+s).trim();
+    document.documentElement.style.setProperty('--accent', c);
+    if(s==='rec') qBlink();
+  }
+  function qBlink(){ banner.classList.remove('blink'); void banner.offsetWidth; banner.classList.add('blink'); }
+  function qSetDest(name){ destName.textContent = name || 'Terminal'; }
+  function qLevel(v){ extLevel = v<0?0:(v>1?1:v); extTs = performance.now(); }
+
+  let t=0;
+  function tick(){
+    t+=0.05;
+    const mid=(NUM_BARS-1)/2;
+    const live = (performance.now()-extTs < 250) ? extLevel : 0;
+    for(let i=0;i<NUM_BARS;i++){
+      const dist=Math.abs(i-mid)/mid, envelope=Math.pow(1-dist,0.55);
+      let target;
+      if(state==='rec'){
+        const shimmer = 0.55 + 0.45*Math.abs(Math.sin(t*2.1 + i*0.4));
+        target = live * envelope * shimmer;
+      } else if(state==='proc'){
+        const phase=(t*3.5)%(NUM_BARS+8)-4, d=i-phase;
+        target=Math.exp(-(d*d)*0.07)*0.55+0.04;
+      } else if(state==='sent'){
+        target=(Math.sin(t*2.6+i*0.12)*0.25+0.35)*envelope;
+      } else { target=0.05; }
+      current[i]+=(target-current[i])*0.3;
+      bars[i].style.height=Math.max(2,current[i]*MAX_H).toFixed(1)+'px';
+    }
+    requestAnimationFrame(tick);
+  }
+  tick();
+</script>
+</body>
+</html>

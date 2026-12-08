@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Quirón — Minimal</title>
+<style>
+  :root{
+    --rec:#3B82F6;
+    --proc:#9aa3b2;
+    --sent:#22c55e;
+    --error:#ef4444;
+    --accent:var(--rec);
+    --accent-soft:color-mix(in oklab, var(--accent) 60%, transparent);
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;background:transparent}
+  body{
+    font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif;
+    color:#e5e7eb;
+    display:flex;align-items:flex-end;justify-content:center;
+    min-height:100vh;padding:0 0 28px;overflow:hidden;
+    -webkit-font-smoothing:antialiased;
+  }
+
+  /* === preview controls (no van en producción) === */
+  .controls{
+    position:fixed;top:18px;left:50%;transform:translateX(-50%);
+    display:flex;gap:6px;background:rgba(10,12,18,.6);
+    padding:6px;border-radius:12px;backdrop-filter:blur(10px);
+    border:1px solid rgba(255,255,255,.06);
+    font-family:inherit;
+  }
+  .controls button{
+    cursor:pointer;border:0;border-radius:8px;padding:7px 11px;
+    font-size:11.5px;font-weight:600;color:#e5e7eb;
+    background:rgba(255,255,255,.06);transition:background .18s;
+    letter-spacing:.01em;
+  }
+  .controls button:hover{background:rgba(255,255,255,.12)}
+  .controls button.active{background:#fff;color:#0b0f1a}
+  .controls .sep{width:1px;background:rgba(255,255,255,.08);margin:4px 2px}
+  .controls .hint{color:#6b7280;font-size:11px;align-self:center;padding:0 8px}
+
+  /* === LA BARRA === */
+  .indicator{
+    --bg:rgba(18,20,26,.78);
+    position:relative;
+    display:flex;flex-direction:column;align-items:stretch;gap:9px;
+    padding:11px 18px 12px;
+    border-radius:18px;
+    background:var(--bg);
+    backdrop-filter:blur(24px) saturate(180%);
+    -webkit-backdrop-filter:blur(24px) saturate(180%);
+    box-shadow:
+      0 1px 0 rgba(255,255,255,.06) inset,
+      0 -1px 0 rgba(0,0,0,.4) inset,
+      0 0 0 .5px rgba(255,255,255,.09),
+      0 14px 40px -8px rgba(0,0,0,.6),
+      0 4px 16px -4px rgba(0,0,0,.5);
+    min-width:300px;
+    opacity:0;transform:translateY(10px) scale(.98);
+    animation:mount .42s cubic-bezier(.2,.85,.25,1) forwards;
+  }
+  @keyframes mount{
+    to{opacity:1;transform:none}
+  }
+
+  .banner{
+    display:flex;align-items:center;gap:8px;
+    font-size:12.5px;letter-spacing:.005em;
+    padding:0 2px;
+  }
+  .dot{
+    width:7px;height:7px;border-radius:50%;
+    background:var(--accent);
+    box-shadow:0 0 0 0 var(--accent-soft);
+    transition:background .35s ease;
+    flex-shrink:0;
+  }
+  .dot.pulse{animation:dotpulse 1.6s ease-in-out infinite}
+  @keyframes dotpulse{
+    0%,100%{box-shadow:0 0 0 0 var(--accent-soft);opacity:1}
+    50%{box-shadow:0 0 0 5px transparent;opacity:.7}
+  }
+  .tag{
+    color:#8b94a3;font-weight:500;font-size:11px;
+    letter-spacing:.04em;text-transform:uppercase;
+  }
+  .dest{
+    color:#f3f4f6;font-weight:600;
+    display:flex;align-items:center;gap:5px;
+    margin-left:2px;
+  }
+  .dest .star{color:var(--accent);transition:color .35s ease;font-weight:700;font-size:11px}
+  .banner.blink .dest{animation:dnameBlink .42s ease-in-out 3}
+  @keyframes dnameBlink{
+    0%,100%{opacity:1}
+    50%{opacity:.25}
+  }
+
+  .waveform{
+    display:flex;align-items:center;justify-content:center;
+    gap:2.5px;height:38px;
+  }
+  .bar{
+    width:2.5px;height:2px;border-radius:1.5px;
+    background:var(--accent);
+    transition:background .35s ease;
+    will-change:height;
+  }
+
+  /* state-specific tweaks */
+  .indicator[data-state="error"] .dot{animation:none}
+  .indicator[data-state="sent"] .dot{animation:none}
+  .indicator[data-state="proc"] .dot{animation:procdot 1.2s ease-in-out infinite}
+  @keyframes procdot{
+    0%,100%{opacity:.4}
+    50%{opacity:1}
+  }
+
+  /* error: banner subtle red glyph */
+  .indicator[data-state="error"] .dest .star{
+    animation:shakeStar .6s ease-in-out;
+  }
+  @keyframes shakeStar{
+    0%,100%{transform:translateX(0)}
+    25%{transform:translateX(-1.5px)}
+    75%{transform:translateX(1.5px)}
+  }
+
+  /* sent confirmation flash */
+  .indicator.flash::before{
+    content:"";position:absolute;inset:0;border-radius:inherit;
+    box-shadow:0 0 0 0 var(--accent-soft) inset;
+    animation:sentflash .7s ease-out;
+    pointer-events:none;
+  }
+  @keyframes sentflash{
+    0%{box-shadow:0 0 0 0 color-mix(in oklab,var(--accent) 28%,transparent) inset}
+    100%{box-shadow:0 0 0 20px transparent inset}
+  }
+</style>
+</head>
+<body>
+
+  <div class="controls">
+    <button data-s="rec" class="active">Grabando</button>
+    <button data-s="proc">Procesando</button>
+    <button data-s="sent">Enviado</button>
+    <button data-s="error">Sin destino</button>
+    <div class="sep"></div>
+    <button id="blinkBtn">Parpadeo</button>
+    <span class="hint">previsualizar estados</span>
+  </div>
+
+  <div class="indicator" id="ind" data-state="rec">
+    <div class="banner" id="banner">
+      <span class="dot pulse"></span>
+      <span class="tag">Dictando a</span>
+      <span class="dest"><span class="star">✳</span><span id="destName">Spanish greeting test</span></span>
+    </div>
+    <div class="waveform" id="wave"></div>
+  </div>
+
+<script>
+  const NUM_BARS = 40, MAX_H = 32;
+  const wave = document.getElementById('wave');
+  const ind  = document.getElementById('ind');
+  const banner = document.getElementById('banner');
+  const destName = document.getElementById('destName');
+
+  const bars = [];
+  const current = new Float32Array(NUM_BARS);
+  for(let i=0;i<NUM_BARS;i++){
+    const b=document.createElement('div');b.className='bar';
+    wave.appendChild(b);bars.push(b);
+  }
+
+  let state='rec';
+  function setState(s){
+    state=s;
+    ind.dataset.state=s;
+    const c = getComputedStyle(document.documentElement).getPropertyValue('--'+s).trim();
+    document.documentElement.style.setProperty('--accent', c);
+
+    if(s==='rec'){
+      destName.textContent='Spanish greeting test';
+      blink();
+    } else if(s==='error'){
+      destName.textContent='— sin terminal destino';
+    } else if(s==='sent'){
+      destName.textContent='Spanish greeting test';
+      ind.classList.remove('flash'); void ind.offsetWidth; ind.classList.add('flash');
+    } else {
+      destName.textContent='Spanish greeting test';
+    }
+
+    document.querySelectorAll('.controls [data-s]').forEach(b=>{
+      b.classList.toggle('active', b.dataset.s===s);
+    });
+  }
+
+  function blink(){
+    banner.classList.remove('blink');
+    void banner.offsetWidth;
+    banner.classList.add('blink');
+  }
+
+  document.querySelectorAll('.controls [data-s]').forEach(b=>{
+    b.addEventListener('click',()=>setState(b.dataset.s));
+  });
+  document.getElementById('blinkBtn').addEventListener('click',blink);
+
+  // embed mode + postMessage sync (para canvas comparativo)
+  if(new URLSearchParams(location.search).has('embed')){
+    document.querySelector('.controls').style.display='none';
+  }
+  window.addEventListener('message',e=>{
+    if(!e.data) return;
+    if(e.data.type==='setState') setState(e.data.state);
+    if(e.data.type==='blink') blink();
+  });
+
+  // waveform sim: smoothed, center-tapered envelope
+  let t=0;
+  function tick(){
+    t+=0.055;
+    const mid = (NUM_BARS-1)/2;
+    for(let i=0;i<NUM_BARS;i++){
+      const dist = Math.abs(i-mid)/mid;
+      const envelope = Math.pow(1-dist, 0.55);
+      let target;
+      if(state==='rec'){
+        const a = Math.sin(t*2.1 + i*0.42)*0.45;
+        const b = Math.sin(t*0.95 + i*0.17)*0.32;
+        const noise = (Math.random()-0.5)*0.28;
+        target = Math.abs(a+b+noise)*envelope;
+      } else if(state==='proc'){
+        const phase = (t*4) % (NUM_BARS+8) - 4;
+        const d = i - phase;
+        target = Math.exp(-(d*d)*0.08) * 0.55 + 0.04;
+      } else if(state==='sent'){
+        const decay = Math.max(0, 1 - (t%6)*0.4);
+        target = (Math.sin(t*3 + i*0.15)*0.25 + 0.35) * envelope * (0.4 + decay*0.6);
+      } else { // error
+        target = 0.05 + Math.sin(t*1.2 + i*0.5)*0.015;
+      }
+      current[i] += (target - current[i]) * 0.32;
+      const h = Math.max(2, current[i]*MAX_H);
+      bars[i].style.height = h.toFixed(1)+'px';
+    }
+    requestAnimationFrame(tick);
+  }
+  tick();
+
+  // initial blink
+  setTimeout(blink, 240);
+</script>
+</body>
+</html>

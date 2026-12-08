@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Quirón — 3 variantes</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;background:#0a0c12;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif;color:#e5e7eb;-webkit-font-smoothing:antialiased}
+
+  .page{
+    min-height:100vh;padding:36px 32px 48px;
+    display:flex;flex-direction:column;gap:28px;
+  }
+
+  /* header / toolbar */
+  header{display:flex;align-items:flex-end;justify-content:space-between;gap:24px;flex-wrap:wrap}
+  h1{font-size:22px;font-weight:600;letter-spacing:-.01em}
+  .sub{color:#7d8595;font-size:13px;margin-top:4px;max-width:640px;line-height:1.5}
+
+  .toolbar{
+    display:flex;gap:6px;align-items:center;background:rgba(255,255,255,.04);
+    border:1px solid rgba(255,255,255,.07);
+    padding:6px;border-radius:12px;
+  }
+  .toolbar button{
+    cursor:pointer;border:0;border-radius:8px;padding:8px 13px;
+    font-family:inherit;font-size:12px;font-weight:600;color:#e5e7eb;
+    background:transparent;transition:background .18s, color .18s;letter-spacing:.01em;
+  }
+  .toolbar button:hover{background:rgba(255,255,255,.06)}
+  .toolbar button.active{background:#fff;color:#0a0c12}
+  .toolbar .sep{width:1px;height:20px;background:rgba(255,255,255,.1);margin:0 3px}
+  .toolbar .dot{width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:-1px;display:inline-block}
+  .toolbar [data-s="rec"] .dot{background:#3B82F6}
+  .toolbar [data-s="proc"] .dot{background:#9aa3b2}
+  .toolbar [data-s="sent"] .dot{background:#22c55e}
+  .toolbar [data-s="error"] .dot{background:#ef4444}
+
+  /* grid of variants */
+  .grid{
+    display:grid;grid-template-columns:repeat(3, minmax(0,1fr));gap:20px;
+  }
+  @media (max-width: 1100px){.grid{grid-template-columns:1fr}}
+
+  .card{
+    display:flex;flex-direction:column;border-radius:16px;overflow:hidden;
+    background:#11141c;border:1px solid rgba(255,255,255,.06);
+    box-shadow:0 8px 24px -8px rgba(0,0,0,.6);
+  }
+  .card-label{
+    display:flex;align-items:baseline;justify-content:space-between;gap:12px;
+    padding:14px 18px 12px;border-bottom:1px solid rgba(255,255,255,.05);
+  }
+  .card-label .name{font-size:13px;font-weight:600;letter-spacing:.005em}
+  .card-label .tag{font-size:10.5px;font-weight:500;color:#7d8595;text-transform:uppercase;letter-spacing:.08em}
+  .card-stage{
+    position:relative;height:340px;overflow:hidden;
+  }
+  .card-stage iframe{
+    position:absolute;inset:0;width:100%;height:100%;border:0;background:transparent;
+  }
+
+  /* faux desktop backgrounds — uno por variante para probar contraste */
+  .bg-a{
+    background:
+      radial-gradient(900px 600px at 70% 20%, #1e2a4d 0%, #0b0f1a 60%),
+      #0b0f1a;
+  }
+  .bg-b{
+    background:
+      radial-gradient(700px 500px at 30% 30%, #2a1230 0%, #0e0712 55%),
+      radial-gradient(500px 400px at 80% 90%, #20143a 0%, transparent 60%),
+      #0a0612;
+  }
+  .bg-c{
+    /* lighter / busier — para probar legibilidad */
+    background:
+      linear-gradient(135deg, #c5c1b5 0%, #8a8775 50%, #4f4d42 100%);
+  }
+  .bg-c::after{
+    content:"";position:absolute;inset:0;
+    background:repeating-linear-gradient(45deg, transparent 0 22px, rgba(0,0,0,.04) 22px 23px);
+    pointer-events:none;
+  }
+
+  .card-notes{
+    padding:14px 18px 16px;border-top:1px solid rgba(255,255,255,.05);
+    font-size:12px;line-height:1.55;color:#a3acba;
+  }
+  .card-notes b{color:#e5e7eb;font-weight:600}
+  .card-notes ul{list-style:none;padding:0;margin:8px 0 0;display:flex;flex-direction:column;gap:5px}
+  .card-notes li{position:relative;padding-left:13px}
+  .card-notes li::before{content:"";position:absolute;left:0;top:.55em;width:4px;height:4px;border-radius:50%;background:#4a5364}
+
+  footer{
+    color:#6b7280;font-size:11.5px;line-height:1.6;margin-top:8px;
+    max-width:780px;
+  }
+  footer code{background:rgba(255,255,255,.05);padding:1.5px 6px;border-radius:5px;font-size:11px;color:#c7cbd6}
+  footer a{color:#9ca7ba}
+</style>
+</head>
+<body>
+
+<div class="page">
+
+  <header>
+    <div>
+      <h1>Quirón · barra de dictado</h1>
+      <div class="sub">Tres direcciones de estilo sobre la misma estructura. Los controles aplican a las tres a la vez para comparar en igualdad de condiciones.</div>
+    </div>
+    <div class="toolbar" id="tb">
+      <button data-s="rec" class="active"><span class="dot"></span>Grabando</button>
+      <button data-s="proc"><span class="dot"></span>Procesando</button>
+      <button data-s="sent"><span class="dot"></span>Enviado</button>
+      <button data-s="error"><span class="dot"></span>Sin destino</button>
+      <div class="sep"></div>
+      <button id="blinkBtn">Parpadeo</button>
+    </div>
+  </header>
+
+  <div class="grid">
+
+    <div class="card">
+      <div class="card-label"><span class="name">Minimal</span><span class="tag">A</span></div>
+      <div class="card-stage bg-a">
+        <iframe src="Quiron Bar - Minimal.html?embed=1"></iframe>
+      </div>
+      <div class="card-notes">
+        Geometría limpia, foco en tipografía y ritmo. Cero glow, una sola línea de luz interna arriba.
+        <ul>
+          <li>Punto pulsante en vez del prefijo <b>▶</b>: más sutil, mismo mensaje</li>
+          <li>Tag <i>Dictando a</i> en mayúsculas pequeñas; el nombre destaca por contraste</li>
+          <li>Confirmación de envío: flash radial interno breve</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-label"><span class="name">Glow</span><span class="tag">B</span></div>
+      <div class="card-stage bg-b">
+        <iframe src="Quiron Bar - Glow.html?embed=1"></iframe>
+      </div>
+      <div class="card-notes">
+        Misma estructura con halo perimetral respirando y barras con sombra de color. Más viva, transmite "estoy escuchando".
+        <ul>
+          <li>Aura externa con <code>drop-shadow</code> que cambia con el estado</li>
+          <li>Barras con gradiente más claro arriba — sensación de neón fino</li>
+          <li>Confirmación de envío: anillo que se expande y desvanece</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-label"><span class="name">Glass</span><span class="tag">C</span></div>
+      <div class="card-stage bg-c">
+        <iframe src="Quiron Bar - Glass.html?embed=1"></iframe>
+      </div>
+      <div class="card-notes">
+        Cristal multi-capa: rim light arriba, sombra interior abajo, wash radial del color de estado. Brilla mejor sobre fondos claros.
+        <ul>
+          <li>Sheen diagonal al aparecer y al confirmar envío</li>
+          <li>Barras con gradiente vertical claro→oscuro: aspecto líquido</li>
+          <li>Smoothing más lento (0.24): movimiento "mercurio"</li>
+        </ul>
+      </div>
+    </div>
+
+  </div>
+
+  <footer>
+    Cada variante es un archivo HTML independiente y autocontenido (sin CDNs, fondo transparente, fuentes del sistema). Aquí están embebidos con <code>?embed=1</code> para ocultar sus controles internos y obedecer el toolbar global vía <code>postMessage</code>. Para usar en producción, abre el archivo directamente y olvídate de este canvas.
+  </footer>
+
+</div>
+
+<script>
+  const tb = document.getElementById('tb');
+  function broadcast(msg){
+    document.querySelectorAll('iframe').forEach(f=>{
+      try{ f.contentWindow.postMessage(msg,'*'); }catch(e){}
+    });
+  }
+  tb.querySelectorAll('[data-s]').forEach(b=>{
+    b.addEventListener('click',()=>{
+      tb.querySelectorAll('[data-s]').forEach(x=>x.classList.toggle('active',x===b));
+      broadcast({type:'setState',state:b.dataset.s});
+    });
+  });
+  document.getElementById('blinkBtn').addEventListener('click',()=>{
+    broadcast({type:'blink'});
+  });
+</script>
+
+</body>
+</html>
