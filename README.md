@@ -39,6 +39,9 @@ ten-four.exe              supervisor: keeps the worker alive, restarts it if it 
   around that terminal while recording, in the colour of its selected tab (Windows Terminal tab colour,
   read through UI Automation + `PrintWindow`, so it works even if the window is covered; default blue if
   the tab has no colour). Gray while transcribing, green when sent, red on failure.
+- **Cancel and countdown:** while recording, the pill shows the seconds left before the automatic cut
+  (`max_record_sec`, red in the last 10 s) and a round × button. Clicking × while recording drops the
+  audio; clicking it while transcribing drops the text. Nothing is typed either way.
 - **Privacy:** audio and text live only in memory. The log records durations and character counts, never
   words.
 - Child processes live in Job objects, so nothing is left running if 10-4 is killed.

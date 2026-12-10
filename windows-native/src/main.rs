@@ -286,6 +286,8 @@ struct Done {
 
 static DONE_SLOT: Mutex<Option<Done>> = Mutex::new(None);
 static MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
+/// Set by the overlay's cancel button: discard the dictation instead of typing it.
+static CANCELLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn run_worker() -> i32 {
     let suffix = std::env::var("TEN_FOUR_INSTANCE").unwrap_or_default();
@@ -367,9 +369,17 @@ fn run_worker() -> i32 {
                     }
                 }
             }
+            overlay::WM_APP_CANCEL => {
+                phase = on_cancel(phase, &cfg, &mut ov);
+            }
             WM_APP_DONE => {
                 let done = DONE_SLOT.lock().unwrap().take();
                 if let Some(d) = done {
+                    if CANCELLED.swap(false, Ordering::SeqCst) {
+                        // cancelled while transcribing: overlay is already gone
+                        phase = Phase::Idle;
+                        continue;
+                    }
                     let target = HWND(d.target as *mut _);
                     let (state, ms) = if d.ok {
                         (State::Sent, 450)
@@ -416,7 +426,9 @@ fn on_press(phase: Phase, cfg: &Config, engine: &Arc<stt::Engine>, ov: &mut Over
                 };
             };
             let _ = std::fs::write(&cfg.listening_lock, std::process::id().to_string());
+            CANCELLED.store(false, Ordering::SeqCst);
             let rec = audio::Recording::start(cfg.max_record_sec);
+            ov.set_remaining(Some(cfg.max_record_sec));
             ov.set_rec_color(State::Rec.rgb());
             ov.show(State::Rec, Some(target));
             if cfg.border_color {
@@ -559,13 +571,42 @@ fn process(
         crate::log!("empty or silence hallucination, nothing sent");
         return false;
     }
+    if CANCELLED.load(Ordering::SeqCst) {
+        crate::log!("cancelled by user, nothing sent");
+        return false;
+    }
     terminal::inject(HWND(target as *mut _), &text, cfg.submit)
+}
+
+/// Cancel button: drop the recording (or the pending transcription) without typing anything.
+fn on_cancel(phase: Phase, cfg: &Config, ov: &mut Overlay) -> Phase {
+    match phase {
+        Phase::Recording { rec, target, t0, .. } => {
+            crate::log!("cancel: recording discarded ({:.1}s)", t0.elapsed().as_secs_f32());
+            // stop the mic off the UI thread; the audio is dropped unread
+            std::thread::spawn(move || drop(rec.finish()));
+            let _ = std::fs::remove_file(&cfg.listening_lock);
+            ov.set_remaining(None);
+            ov.hide();
+            terminal::set_border(target, None);
+            Phase::Idle
+        }
+        Phase::Processing { target } => {
+            crate::log!("cancel: transcription will be discarded");
+            CANCELLED.store(true, Ordering::SeqCst);
+            ov.hide();
+            terminal::set_border(target, None);
+            Phase::Processing { target }
+        }
+        p => p,
+    }
 }
 
 fn on_tick(phase: Phase, cfg: &Config, engine: &Arc<stt::Engine>, ov: &mut Overlay) -> Phase {
     let phase = match phase {
         Phase::Recording { rec, target, ctx, t0 } => {
             ov.set_level(audio::level_of(&rec.level));
+            ov.set_remaining(Some(cfg.max_record_sec - t0.elapsed().as_secs_f32()));
             if rec.is_finished() {
                 // max length reached or mic failure
                 start_processing(rec, target, ctx, cfg, engine, ov)

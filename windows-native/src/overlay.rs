@@ -53,6 +53,8 @@ pub struct Overlay {
     /// colour while recording: the terminal's tab colour, or the default blue
     rec_rgb: (u8, u8, u8),
     frame: Option<crate::frame::Frame>,
+    /// seconds left before the recording is cut (shown while recording)
+    remaining: Option<f32>,
 }
 
 fn mix(a: [f32; 3], b: [f32; 3], k: f32) -> [f32; 3] {
@@ -69,9 +71,45 @@ fn rgbf(c: (u8, u8, u8)) -> [f32; 3] {
     [c.0 as f32, c.1 as f32, c.2 as f32]
 }
 
+/// Posted to the overlay window when its cancel button is clicked.
+pub const WM_APP_CANCEL: u32 = WM_APP + 3;
+/// Cancel button geometry (logical px, pill coordinates).
+const X_CX: f32 = W - 24.0;
+const X_R: f32 = 10.0;
+/// Scale (f32 bits) and whether the cancel button is shown, for the window procedure.
+static HIT_SCALE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3f80_0000);
+static HIT_BUTTON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn over_button(l: LPARAM) -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    if !HIT_BUTTON.load(Relaxed) {
+        return false;
+    }
+    let s = f32::from_bits(HIT_SCALE.load(Relaxed));
+    let x = (l.0 & 0xffff) as i16 as f32 / s;
+    let y = ((l.0 >> 16) & 0xffff) as i16 as f32 / s;
+    let (dx, dy) = (x - X_CX, y - 25.0);
+    dx * dx + dy * dy <= (X_R + 6.0) * (X_R + 6.0)
+}
+
 unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match m {
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        WM_LBUTTONDOWN if over_button(l) => unsafe {
+            let _ = PostMessageW(Some(h), WM_APP_CANCEL, WPARAM(0), LPARAM(0));
+            LRESULT(0)
+        },
+        WM_SETCURSOR => unsafe {
+            let mut p = POINT::default();
+            let _ = GetCursorPos(&mut p);
+            let _ = windows::Win32::Graphics::Gdi::ScreenToClient(h, &mut p);
+            let lp = LPARAM(((p.y as u16 as isize) << 16) | p.x as u16 as isize);
+            let cur = if over_button(lp) { IDC_HAND } else { IDC_ARROW };
+            if let Ok(c) = LoadCursorW(None, cur) {
+                SetCursor(Some(c));
+            }
+            LRESULT(1)
+        },
         _ => unsafe { DefWindowProcW(h, m, w, l) },
     }
 }
@@ -89,7 +127,7 @@ impl Overlay {
             };
             RegisterClassW(&wc);
             let hwnd = CreateWindowExW(
-                WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW,
+                WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
                 cls,
                 w!("10-4"),
                 WS_POPUP,
@@ -120,6 +158,7 @@ impl Overlay {
                     .map_err(|e| crate::log!("overlay: DirectWrite unavailable: {e}"))
                     .ok(),
                 rec_rgb: State::Rec.rgb(),
+                remaining: None,
                 frame: if with_frame {
                     crate::frame::Frame::new()
                         .map_err(|e| crate::log!("frame: {e}"))
@@ -146,6 +185,7 @@ impl Overlay {
             o.visible = true;
             o.blink_at = None;
             o.level = 0.8;
+            o.remaining = (st == State::Rec).then_some(47.3);
             for _ in 0..40 {
                 o.tick();
             }
@@ -225,6 +265,11 @@ impl Overlay {
         if let Some(f) = self.frame.as_mut() {
             f.hide();
         }
+    }
+
+    /// Seconds left before the recording is cut; `None` hides the counter.
+    pub fn set_remaining(&mut self, v: Option<f32>) {
+        self.remaining = v;
     }
 
     pub fn set_level(&mut self, v: f32) {
@@ -414,6 +459,31 @@ impl Overlay {
             }
             _ => 1.0,
         };
+        // cancel button (recording and transcribing)
+        let button = matches!(self.state, State::Rec | State::Proc);
+        HIT_BUTTON.store(button && self.visible, std::sync::atomic::Ordering::Relaxed);
+        HIT_SCALE.store(s.to_bits(), std::sync::atomic::Ordering::Relaxed);
+        if button {
+            let mut bp = Paint::default();
+            bp.anti_alias = true;
+            bp.set_color(Color::from_rgba8(255, 255, 255, 22));
+            if let Some(c) = PathBuilder::from_circle(X_CX, ban_cy, X_R) {
+                pm.fill_path(&c, &bp, FillRule::Winding, ts, None);
+            }
+            bp.set_color(Color::from_rgba8(0xc8, 0xcd, 0xd8, 230));
+            let mut xs = Stroke::default();
+            xs.width = 1.6;
+            xs.line_cap = LineCap::Round;
+            let k = 3.6;
+            let mut pb = PathBuilder::new();
+            pb.move_to(X_CX - k, ban_cy - k);
+            pb.line_to(X_CX + k, ban_cy + k);
+            pb.move_to(X_CX + k, ban_cy - k);
+            pb.line_to(X_CX - k, ban_cy + k);
+            if let Some(xp) = pb.finish() {
+                pm.stroke_path(&xp, &bp, &xs, ts, None);
+            }
+        }
         self.present(pm, s, ban_cy, acc, dest_alpha);
     }
 
@@ -453,6 +523,15 @@ impl Overlay {
             if let Some(tx) = self.text.as_ref() {
                 let rgba = |c: [f32; 3], a: f32| [c[0] / 255.0, c[1] / 255.0, c[2] / 255.0, a];
                 let dv = 1.0 * dest_alpha + (30.0 / 255.0) * (1.0 - dest_alpha);
+                // countdown: grey, red in the last 10 s
+                let counter = match (self.state, self.remaining) {
+                    (State::Rec, Some(r)) => format!("{} s", r.max(0.0).ceil() as i32),
+                    _ => String::new(),
+                };
+                let counter_rgba = match self.remaining {
+                    Some(r) if r <= 10.0 => [1.0, 0x5a as f32 / 255.0, 0x5a as f32 / 255.0, 1.0],
+                    _ => [0xa0 as f32 / 255.0, 0xa8 as f32 / 255.0, 0xb8 as f32 / 255.0, 1.0],
+                };
                 let runs = [
                     crate::text::Run {
                         text: "DICTANDO A",
@@ -463,6 +542,8 @@ impl Overlay {
                         spacing: 0.55 * s,
                         max_w: 400.0 * s,
                         gap: 10.0 * s,
+                        at: None,
+                        trailing: false,
                     },
                     crate::text::Run {
                         text: "\u{2733}",
@@ -473,6 +554,8 @@ impl Overlay {
                         spacing: 0.0,
                         max_w: 40.0 * s,
                         gap: 5.0 * s,
+                        at: None,
+                        trailing: false,
                     },
                     crate::text::Run {
                         text: &self.dest,
@@ -481,8 +564,23 @@ impl Overlay {
                         size: 12.5 * s,
                         rgba: [dv, dv, dv, 1.0],
                         spacing: 0.0,
-                        max_w: 230.0 * s,
+                        // leave room for the counter and the cancel button
+                        max_w: 122.0 * s,
                         gap: 0.0,
+                        at: None,
+                        trailing: false,
+                    },
+                    crate::text::Run {
+                        text: &counter,
+                        family: "Segoe UI",
+                        weight: 600,
+                        size: 12.0 * s,
+                        rgba: counter_rgba,
+                        spacing: 0.0,
+                        max_w: 44.0 * s,
+                        gap: 0.0,
+                        at: Some((X_CX - X_R - 6.0 - 44.0) * s),
+                        trailing: true,
                     },
                 ];
                 let x0 = (18.0 + 2.0 + 7.0 + 8.0) * s;

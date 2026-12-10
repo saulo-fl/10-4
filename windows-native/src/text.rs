@@ -23,6 +23,10 @@ pub struct Run<'a> {
     pub max_w: f32,
     /// gap after this run
     pub gap: f32,
+    /// absolute x (device px) instead of following the previous run
+    pub at: Option<f32>,
+    /// right-align inside [x, x + max_w]
+    pub trailing: bool,
 }
 
 impl Text {
@@ -62,6 +66,9 @@ impl Text {
             self.rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             let mut x = x0;
             for r in runs {
+                if let Some(a) = r.at {
+                    x = a;
+                }
                 let family: Vec<u16> = r.family.encode_utf16().chain(Some(0)).collect();
                 let fmt = self.dw.CreateTextFormat(
                     PCWSTR(family.as_ptr()),
@@ -73,6 +80,9 @@ impl Text {
                     w!("es-es"),
                 )?;
                 fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+                if r.trailing {
+                    fmt.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING)?;
+                }
                 let wide: Vec<u16> = r.text.encode_utf16().collect();
                 let layout = self.dw.CreateTextLayout(&wide, &fmt, r.max_w, r.size * 3.0)?;
                 if r.spacing != 0.0 {
