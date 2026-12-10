@@ -6,6 +6,7 @@
 
 mod audio;
 mod config;
+mod frame;
 mod log;
 mod overlay;
 mod stt;
@@ -25,6 +26,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
 const WM_APP_DONE: u32 = WM_APP + 1;
+const WM_APP_COLOR: u32 = WM_APP + 2;
 
 fn main() {
     let cfg_dir = config::appdata_dir();
@@ -35,6 +37,57 @@ fn main() {
         let dir = std::path::PathBuf::from(args.get(2).cloned().unwrap_or_else(|| ".".into()));
         let r = Overlay::demo(&dir, args.get(3).map(String::as_str).unwrap_or("Terminal"));
         println!("demo overlay -> {} {:?}", dir.display(), r);
+        return;
+    }
+    if args.get(1).map(String::as_str) == Some("--frame-test") {
+        // Test aid: show overlay + frame on a window for N ms, as when recording.
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let _ = windows::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(
+                windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+            );
+        }
+        let h = terminal::hwnd_from(args.get(2).and_then(|v| v.parse().ok()).unwrap_or(0));
+        let ms: u64 = args.get(3).and_then(|v| v.parse().ok()).unwrap_or(3000);
+        let Ok(mut ov) = Overlay::new(true) else { return };
+        if let Some(c) = terminal::tab_color(h) {
+            ov.set_rec_color(c);
+        }
+        ov.set_level(0.6);
+        ov.show(State::Rec, Some(h));
+        let t0 = Instant::now();
+        let mut msg = MSG::default();
+        while t0.elapsed() < Duration::from_millis(ms) {
+            unsafe {
+                while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                    if msg.message == WM_TIMER {
+                        ov.tick();
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        ov.hide();
+        return;
+    }
+    if args.get(1).map(String::as_str) == Some("--tab-colors") {
+        // Test aid: colour of the selected tab of each listed window handle.
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+        for v in &args[2..] {
+            if let Ok(n) = v.parse::<isize>() {
+                let h = terminal::hwnd_from(n);
+                let t0 = Instant::now();
+                let c = terminal::tab_color(h);
+                println!(
+                    "{n} '{}': {:?} in {} ms",
+                    terminal::clean_title(h),
+                    c,
+                    t0.elapsed().as_millis()
+                );
+            }
+        }
         return;
     }
     if args.get(1).map(String::as_str) == Some("--screen-test") {
@@ -253,7 +306,7 @@ fn run_worker() -> i32 {
         cfg.hotkeys
     );
     let engine = stt::Engine::new(cfg.clone());
-    let mut ov = match Overlay::new() {
+    let mut ov = match Overlay::new(cfg.border_color) {
         Ok(o) => o,
         Err(e) => {
             crate::log!("overlay create failed: {e}");
@@ -301,6 +354,19 @@ fn run_worker() -> i32 {
             WM_TIMER if msg.wParam.0 == overlay::TIMER_ID => {
                 phase = on_tick(phase, &cfg, &engine, &mut ov);
             }
+            WM_APP_COLOR => {
+                // lParam = target hwnd, wParam = 0x00RRGGBB
+                if let Phase::Recording { target, .. } = &phase {
+                    if target.0 as isize == msg.lParam.0 {
+                        let v = msg.wParam.0 as u32;
+                        let rgb = ((v >> 16) as u8, (v >> 8) as u8, v as u8);
+                        ov.set_rec_color(rgb);
+                        if cfg.border_color {
+                            terminal::set_border(*target, Some(rgb));
+                        }
+                    }
+                }
+            }
             WM_APP_DONE => {
                 let done = DONE_SLOT.lock().unwrap().take();
                 if let Some(d) = done {
@@ -312,7 +378,7 @@ fn run_worker() -> i32 {
                     };
                     ov.show(state, None);
                     if cfg.border_color {
-                        terminal::set_border(target, Some(state.rgb()));
+                        terminal::set_border(target, Some(ov.color_for(state)));
                     }
                     phase = Phase::Showing {
                         until: Instant::now() + Duration::from_millis(ms),
@@ -351,9 +417,25 @@ fn on_press(phase: Phase, cfg: &Config, engine: &Arc<stt::Engine>, ov: &mut Over
             };
             let _ = std::fs::write(&cfg.listening_lock, std::process::id().to_string());
             let rec = audio::Recording::start(cfg.max_record_sec);
+            ov.set_rec_color(State::Rec.rgb());
             ov.show(State::Rec, Some(target));
             if cfg.border_color {
                 terminal::set_border(target, Some(State::Rec.rgb()));
+            }
+            {
+                let t = target.0 as isize;
+                std::thread::spawn(move || {
+                    unsafe {
+                        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+                    }
+                    if let Some((r, g, b)) = terminal::tab_color(HWND(t as *mut _)) {
+                        let v = ((r as usize) << 16) | ((g as usize) << 8) | b as usize;
+                        unsafe {
+                            let main = HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _);
+                            let _ = PostMessageW(Some(main), WM_APP_COLOR, WPARAM(v), LPARAM(t));
+                        }
+                    }
+                });
             }
             let ctx = Arc::new(Mutex::new(Vec::new()));
             if cfg.screen_context {
@@ -410,7 +492,7 @@ fn start_processing(
 ) -> Phase {
     ov.show(State::Proc, None);
     if cfg.border_color {
-        terminal::set_border(target, Some(State::Proc.rgb()));
+        terminal::set_border(target, Some(ov.color_for(State::Proc)));
     }
     let (cfg2, eng, t) = (cfg.clone(), engine.clone(), target.0 as isize);
     std::thread::spawn(move || {

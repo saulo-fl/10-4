@@ -50,6 +50,9 @@ pub struct Overlay {
     pos: (i32, i32),
     png_out: std::cell::RefCell<Option<std::path::PathBuf>>,
     text: Option<crate::text::Text>,
+    /// colour while recording: the terminal's tab colour, or the default blue
+    rec_rgb: (u8, u8, u8),
+    frame: Option<crate::frame::Frame>,
 }
 
 fn mix(a: [f32; 3], b: [f32; 3], k: f32) -> [f32; 3] {
@@ -74,7 +77,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
 }
 
 impl Overlay {
-    pub fn new() -> Result<Overlay> {
+    pub fn new(with_frame: bool) -> Result<Overlay> {
         unsafe {
             let inst = GetModuleHandleW(None)?;
             let cls = w!("TenFourGlassOverlay");
@@ -116,13 +119,21 @@ impl Overlay {
                 text: crate::text::Text::new()
                     .map_err(|e| crate::log!("overlay: DirectWrite unavailable: {e}"))
                     .ok(),
+                rec_rgb: State::Rec.rgb(),
+                frame: if with_frame {
+                    crate::frame::Frame::new()
+                        .map_err(|e| crate::log!("frame: {e}"))
+                        .ok()
+                } else {
+                    None
+                },
             })
         }
     }
 
     /// Test aid: render every state to PNG files (no window shown).
     pub fn demo(dir: &std::path::Path, dest: &str) -> Result<()> {
-        let mut o = Overlay::new()?;
+        let mut o = Overlay::new(false)?;
         o.dest = dest.into();
         for (name, st) in [
             ("rec", State::Rec),
@@ -131,7 +142,7 @@ impl Overlay {
             ("error", State::Error),
         ] {
             o.state = st;
-            o.accent = rgbf(st.rgb());
+            o.accent = rgbf(o.color_for(st));
             o.visible = true;
             o.blink_at = None;
             o.level = 0.8;
@@ -143,6 +154,21 @@ impl Overlay {
         }
         o.visible = false;
         Ok(())
+    }
+
+    /// Colour shown for a state (recording uses the terminal's tab colour when it has one).
+    pub fn color_for(&self, st: State) -> (u8, u8, u8) {
+        if st == State::Rec { self.rec_rgb } else { st.rgb() }
+    }
+
+    /// Set the recording colour (e.g. once the tab colour has been read).
+    pub fn set_rec_color(&mut self, rgb: (u8, u8, u8)) {
+        self.rec_rgb = rgb;
+        if self.state == State::Rec {
+            if let Some(f) = self.frame.as_mut() {
+                f.set_color(rgb);
+            }
+        }
     }
 
     /// Show on the monitor that holds `target` (bottom centre of its work area).
@@ -163,9 +189,16 @@ impl Overlay {
         }
         if !self.visible {
             self.current = [0.0; NUM_BARS];
-            self.accent = rgbf(state.rgb());
+            self.accent = rgbf(self.color_for(state));
         }
         self.state = state;
+        let c = self.color_for(state);
+        if let Some(f) = self.frame.as_mut() {
+            match target {
+                Some(t) => f.show(t, c),
+                None => f.set_color(c),
+            }
+        }
         self.render();
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
@@ -189,6 +222,9 @@ impl Overlay {
             let _ = ShowWindow(self.hwnd, SW_HIDE);
         }
         self.visible = false;
+        if let Some(f) = self.frame.as_mut() {
+            f.hide();
+        }
     }
 
     pub fn set_level(&mut self, v: f32) {
@@ -202,7 +238,10 @@ impl Overlay {
         }
         self.t += 0.05;
         // accent colour transition (~.35 s)
-        self.accent = mix(rgbf(self.state.rgb()), self.accent, 0.12);
+        self.accent = mix(rgbf(self.color_for(self.state)), self.accent, 0.12);
+        if let Some(f) = self.frame.as_mut() {
+            f.tick();
+        }
         let mid = (NUM_BARS - 1) as f32 / 2.0;
         for i in 0..NUM_BARS {
             let dist = (i as f32 - mid).abs() / mid;

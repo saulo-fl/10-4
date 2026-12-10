@@ -177,6 +177,95 @@ pub fn set_border(h: HWND, rgb: Option<(u8, u8, u8)>) {
     }
 }
 
+/// Colour of the selected tab (Windows Terminal lets you colour tabs). `None` if the tab has no
+/// colour of its own (grey/neutral) or it cannot be read. Works even if the window is covered.
+pub fn tab_color(top: HWND) -> Option<(u8, u8, u8)> {
+    let tab = unsafe { selected_tab_rect(top) }.ok()?;
+    let mut wr = RECT::default();
+    unsafe { GetWindowRect(top, &mut wr) }.ok()?;
+    let (w, h) = (wr.right - wr.left, wr.bottom - wr.top);
+    if w <= 0 || h <= 0 {
+        return None;
+    }
+    let px = unsafe { capture_window(top, w, h) }?;
+    // sample a column inside the tab, clear of its rounded corner, icon and text
+    let x = (tab.left - wr.left + 6).clamp(0, w - 1);
+    let th = tab.bottom - tab.top;
+    let mut samples: Vec<(u8, u8, u8)> = Vec::new();
+    for dy in (th * 35 / 100)..(th * 90 / 100) {
+        let y = (tab.top - wr.top + dy).clamp(0, h - 1);
+        let i = ((y * w + x) * 4) as usize;
+        samples.push((px[i + 2], px[i + 1], px[i]));
+    }
+    if samples.is_empty() {
+        return None;
+    }
+    samples.sort_by_key(|c| c.0 as u32 + c.1 as u32 + c.2 as u32);
+    let c = samples[samples.len() / 2];
+    let (mx, mn) = (c.0.max(c.1).max(c.2), c.0.min(c.1).min(c.2));
+    // neutral grey = default tab, not a colour the user chose
+    (mx as i32 - mn as i32 >= 40).then_some(c)
+}
+
+unsafe fn selected_tab_rect(top: HWND) -> Result<RECT> {
+    unsafe {
+        let uia: IUIAutomation = windows::Win32::System::Com::CoCreateInstance(
+            &CUIAutomation,
+            None,
+            windows::Win32::System::Com::CLSCTX_INPROC_SERVER,
+        )?;
+        let root = uia.ElementFromHandle(top)?;
+        let is_tab = uia.CreatePropertyCondition(
+            UIA_ControlTypePropertyId,
+            &VARIANT::from(UIA_TabItemControlTypeId.0),
+        )?;
+        let selected =
+            uia.CreatePropertyCondition(UIA_SelectionItemIsSelectedPropertyId, &VARIANT::from(true))?;
+        let cond = uia.CreateAndCondition(&is_tab, &selected)?;
+        let el = root.FindFirst(TreeScope_Descendants, &cond)?;
+        el.CurrentBoundingRectangle()
+    }
+}
+
+/// Window pixels (BGRA, top-down) via PrintWindow, so covered windows can be read too.
+unsafe fn capture_window(h: HWND, w: i32, hh: i32) -> Option<Vec<u8>> {
+    unsafe {
+        let screen = GetDC(None);
+        let mem = CreateCompatibleDC(Some(screen));
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: -hh,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
+        let mut out = None;
+        if let Ok(dib) = CreateDIBSection(Some(mem), &bmi, DIB_RGB_COLORS, &mut bits, None, 0) {
+            let old = SelectObject(mem, dib.into());
+            // PW_RENDERFULLCONTENT (2): needed for DirectComposition apps like Windows Terminal
+            let ok = windows::Win32::Storage::Xps::PrintWindow(
+                h,
+                mem,
+                windows::Win32::Storage::Xps::PRINT_WINDOW_FLAGS(2),
+            );
+            if ok.as_bool() {
+                out = Some(std::slice::from_raw_parts(bits as *const u8, (w * hh * 4) as usize).to_vec());
+            }
+            SelectObject(mem, old);
+            let _ = DeleteObject(dib.into());
+        }
+        let _ = DeleteDC(mem);
+        ReleaseDC(None, screen);
+        out
+    }
+}
+
 /// Test aid: list every element with a text pattern (class name and text length only).
 pub fn debug_text_elements(top: HWND) -> Result<Vec<String>> {
     unsafe {

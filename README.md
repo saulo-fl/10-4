@@ -34,9 +34,11 @@ ten-four.exe              supervisor: keeps the worker alive, restarts it if it 
 - **Context:** Whisper gets a prompt made of an optional global word list (`glossary.txt`) plus the names,
   models and acronyms currently visible in the target terminal (read through UI Automation, in memory
   only). No per-user training.
-- **Overlay:** native layered window (tiny-skia + GDI), the same "Glass" pill as before, shown on the
-  monitor of the terminal you are dictating to. The terminal border is tinted while recording
-  (blue), transcribing (gray), sent (green) or failed (red) on Windows 11.
+- **Overlay:** native layered window (tiny-skia shapes, DirectWrite text), the same "Glass" pill as
+  before, shown on the monitor of the terminal you are dictating to. A thick glowing frame is drawn
+  around that terminal while recording, in the colour of its selected tab (Windows Terminal tab colour,
+  read through UI Automation + `PrintWindow`, so it works even if the window is covered; default blue if
+  the tab has no colour). Gray while transcribing, green when sent, red on failure.
 - **Privacy:** audio and text live only in memory. The log records durations and character counts, never
   words.
 - Child processes live in Job objects, so nothing is left running if 10-4 is killed.
@@ -56,7 +58,8 @@ a 16-thread CPU.
 4. Start it at logon with a Scheduled Task pointing to `ten-four.exe`.
 
 Logs: `%APPDATA%\10-4\10-4.log`. Mute: create the file named in `mute_file`.
-Test aids: `--demo-overlay <dir>` (PNG of each overlay state), `--transcribe <wav...>`, `--screen-test`.
+Test aids: `--demo-overlay <dir>` (PNG of each overlay state), `--transcribe <wav...>`, `--screen-test`,
+`--tab-colors <hwnd...>`, `--frame-test <hwnd> <ms>`.
 
 Not yet ported from the Python client: silencing a playing TTS reply on the first click.
 
