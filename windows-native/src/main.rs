@@ -10,6 +10,7 @@ mod log;
 mod overlay;
 mod stt;
 mod terminal;
+mod text;
 
 use config::Config;
 use overlay::{Overlay, State};

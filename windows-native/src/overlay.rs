@@ -49,6 +49,7 @@ pub struct Overlay {
     scale: f32,
     pos: (i32, i32),
     png_out: std::cell::RefCell<Option<std::path::PathBuf>>,
+    text: Option<crate::text::Text>,
 }
 
 fn mix(a: [f32; 3], b: [f32; 3], k: f32) -> [f32; 3] {
@@ -112,6 +113,9 @@ impl Overlay {
                 scale: 1.0,
                 pos: (-10000, -10000),
                 png_out: Default::default(),
+                text: crate::text::Text::new()
+                    .map_err(|e| crate::log!("overlay: DirectWrite unavailable: {e}"))
+                    .ok(),
             })
         }
     }
@@ -406,76 +410,46 @@ impl Overlay {
                 d[2] = sp[0];
                 d[3] = sp[3];
             }
-            let alpha: Vec<u8> = px.iter().skip(3).step_by(4).copied().collect();
-
-            // text
-            SetBkMode(mem, TRANSPARENT);
-            let font = |px_size: f32, weight: i32, face: PCWSTR| {
-                CreateFontW(
-                    -(px_size * s).round() as i32,
-                    0,
-                    0,
-                    0,
-                    weight,
-                    0,
-                    0,
-                    0,
-                    DEFAULT_CHARSET,
-                    OUT_TT_PRECIS,
-                    CLIP_DEFAULT_PRECIS,
-                    ANTIALIASED_QUALITY,
-                    0,
-                    face,
-                )
-            };
-            let f_tag = font(11.0, 500, w!("Segoe UI"));
-            let f_star = font(11.0, 700, w!("Segoe UI Symbol"));
-            let f_dest = font(12.5, 600, w!("Segoe UI"));
-            let cy = (ban_cy * s) as i32;
-            let mut x = ((18.0 + 2.0 + 7.0 + 8.0) * s) as i32;
-            let draw = |hfont: HFONT, txt: &str, x: i32, color: (u8, u8, u8), extra: i32, maxw: i32| -> i32 {
-                SelectObject(mem, hfont.into());
-                SetTextCharacterExtra(mem, extra);
-                SetTextColor(
-                    mem,
-                    COLORREF(color.0 as u32 | (color.1 as u32) << 8 | (color.2 as u32) << 16),
-                );
-                let mut wide: Vec<u16> = txt.encode_utf16().collect();
-                let mut sz = SIZE::default();
-                let _ = GetTextExtentPoint32W(mem, &wide, &mut sz);
-                let tw = sz.cx.min(maxw);
-                let mut rc = RECT {
-                    left: x,
-                    top: cy - sz.cy,
-                    right: x + tw,
-                    bottom: cy + sz.cy,
-                };
-                DrawTextW(
-                    mem,
-                    &mut wide,
-                    &mut rc,
-                    DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX,
-                );
-                tw
-            };
-            x += draw(
-                f_tag,
-                "DICTANDO A",
-                x,
-                (0xa0, 0xa8, 0xb8),
-                (s * 0.55).round() as i32,
-                400,
-            ) + (10.0 * s) as i32;
-            let a = (acc[0] as u8, acc[1] as u8, acc[2] as u8);
-            x += draw(f_star, "\u{2733}", x, a, 0, 100) + (5.0 * s) as i32;
-            let dv = (255.0 * dest_alpha + 30.0 * (1.0 - dest_alpha)) as u8;
-            draw(f_dest, &self.dest, x, (dv, dv, dv), 0, (230.0 * s) as i32);
-            for f in [f_tag, f_star, f_dest] {
-                let _ = DeleteObject(f.into());
-            }
-            // GDI zeroes alpha where it draws: restore the pill's alpha
-            for (i, a) in alpha.iter().enumerate() {
-                px[i * 4 + 3] = *a;
+            // text (DirectWrite), drawn over the opaque pill
+            if let Some(tx) = self.text.as_ref() {
+                let rgba = |c: [f32; 3], a: f32| [c[0] / 255.0, c[1] / 255.0, c[2] / 255.0, a];
+                let dv = 1.0 * dest_alpha + (30.0 / 255.0) * (1.0 - dest_alpha);
+                let runs = [
+                    crate::text::Run {
+                        text: "DICTANDO A",
+                        family: "Segoe UI",
+                        weight: 500,
+                        size: 11.0 * s,
+                        rgba: [0xa0 as f32 / 255.0, 0xa8 as f32 / 255.0, 0xb8 as f32 / 255.0, 1.0],
+                        spacing: 0.55 * s,
+                        max_w: 400.0 * s,
+                        gap: 10.0 * s,
+                    },
+                    crate::text::Run {
+                        text: "\u{2733}",
+                        family: "Segoe UI Symbol",
+                        weight: 700,
+                        size: 11.0 * s,
+                        rgba: rgba(acc, 1.0),
+                        spacing: 0.0,
+                        max_w: 40.0 * s,
+                        gap: 5.0 * s,
+                    },
+                    crate::text::Run {
+                        text: &self.dest,
+                        family: "Segoe UI",
+                        weight: 600,
+                        size: 12.5 * s,
+                        rgba: [dv, dv, dv, 1.0],
+                        spacing: 0.0,
+                        max_w: 230.0 * s,
+                        gap: 0.0,
+                    },
+                ];
+                let x0 = (18.0 + 2.0 + 7.0 + 8.0) * s;
+                if let Err(e) = tx.draw_line(mem, w, h, x0, ban_cy * s, &runs) {
+                    crate::log!("overlay text: {e}");
+                }
             }
             if let Some(path) = self.png_out.borrow_mut().take() {
                 if let Some(mut out) = Pixmap::new(w as u32, h as u32) {
