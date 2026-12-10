@@ -13,11 +13,54 @@ from anywhere: a phone, a smart device, any button you already carry.
 
 | Client | Status | Trigger → destination |
 |---|---|---|
-| [`windows/`](windows) | ✅ In daily use since May 2026 | Mouse side button → last-used Windows Terminal tab |
+| [`windows-native/`](windows-native) | ✅ Main client since Dec 2026 (Rust) | Mouse side button → last-used Windows Terminal window |
+| [`windows/`](windows) | 🗄️ Previous client (Python), kept for reference | Same |
 | Phone | 💡 Idea | — |
 | Smart devices | 💡 Idea | — |
 
-## How the Windows client works
+## Windows client (Rust, `windows-native/`)
+
+One 2 MB executable, no Python, no browser engine.
+
+```
+ten-four.exe              supervisor: keeps the worker alive, restarts it if it dies
+ └─ ten-four.exe --worker hotkeys, mic, overlay, injection
+     └─ whisper-server    whisper.cpp engine (CPU or CUDA build), restarted if it crashes
+```
+
+- **Engine:** [whisper.cpp](https://github.com/ggml-org/whisper.cpp) `large-v3`, run as a supervised child
+  process over localhost HTTP. If the engine crashes, dictation recovers in ~5 s. The same code runs on CPU
+  or GPU: the folder you point `whisper_server` at decides (CPU release zip or CUDA release zip).
+- **Context:** Whisper gets a prompt made of an optional global word list (`glossary.txt`) plus the names,
+  models and acronyms currently visible in the target terminal (read through UI Automation, in memory
+  only). No per-user training.
+- **Overlay:** native layered window (tiny-skia + GDI), the same "Glass" pill as before, shown on the
+  monitor of the terminal you are dictating to. The terminal border is tinted while recording
+  (blue), transcribing (gray), sent (green) or failed (red) on Windows 11.
+- **Privacy:** audio and text live only in memory. The log records durations and character counts, never
+  words.
+- Child processes live in Job objects, so nothing is left running if 10-4 is killed.
+
+Measured on 27 Spanish phrases with English terms and anime/product names (RTX 3090): word error rate
+27.8 % with the old `small` model vs 9–12 % with `large-v3` + context; 0.5 s per phrase on GPU, ~15 s on
+a 16-thread CPU.
+
+### Install
+
+1. `cargo build --release` in `windows-native/` (or use a release binary).
+2. Put `ten-four.exe` in a folder, e.g. `%LOCALAPPDATA%\Programs\10-4\`, with:
+   - `whisper\` — the contents of a whisper.cpp Windows release zip (`whisper-bin-x64.zip` for CPU or
+     `whisper-bin-win-cuda-12.4.0-x64.zip` for NVIDIA GPUs);
+   - `models\ggml-large-v3.bin` — from `huggingface.co/ggerganov/whisper.cpp`.
+3. Run it once: it writes `%APPDATA%\10-4\config.json` (hotkeys, language, model, GPU, context options).
+4. Start it at logon with a Scheduled Task pointing to `ten-four.exe`.
+
+Logs: `%APPDATA%\10-4\10-4.log`. Mute: create the file named in `mute_file`.
+Test aids: `--demo-overlay <dir>` (PNG of each overlay state), `--transcribe <wav...>`, `--screen-test`.
+
+Not yet ported from the Python client: silencing a playing TTS reply on the first click.
+
+## How the Python client works (`windows/`, previous)
 
 ```
 Mouse "Forward" button ──(mouse software)──▶ Ctrl+Shift+F12   (or the Pause key)
@@ -91,6 +134,9 @@ restarts it within 3 minutes.
   window is clipped with `SetWindowRgn`.
 - **2026-12-08. Own repository: 10-4.** It used to live in an unversioned folder named "Quirón".
   Script and task names keep `quiron` so existing installs keep working.
+- **2026-12-10. Rust client.** The WebView2 overlay died silently and nothing restarted it (the watchdog
+  only watched the daemon). Rewritten as one supervised Rust executable with whisper.cpp `large-v3`,
+  screen context, per-monitor overlay and border tint.
 
 ## Known issues
 
