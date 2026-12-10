@@ -42,6 +42,7 @@ ten-four.exe              supervisor: keeps the worker alive, restarts it if it 
 - **Cancel and countdown:** while recording, the pill shows the seconds left before the automatic cut
   (`max_record_sec`, red in the last 10 s) and a round × button. Clicking × while recording drops the
   audio; clicking it while transcribing drops the text. Nothing is typed either way.
+  Esc does the same; it is only captured while a dictation is live, so other apps keep it otherwise.
 - **Privacy:** audio and text live only in memory. The log records durations and character counts, never
   words.
 - Child processes live in Job objects, so nothing is left running if 10-4 is killed.

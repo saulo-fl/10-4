@@ -286,6 +286,8 @@ struct Done {
 
 static DONE_SLOT: Mutex<Option<Done>> = Mutex::new(None);
 static MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
+/// Hotkey id for Esc (cancel); configured hotkeys use 1..n.
+const ESC_ID: i32 = 100;
 /// Set by the overlay's cancel button: discard the dictation instead of typing it.
 static CANCELLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -340,12 +342,36 @@ fn run_worker() -> i32 {
     let mut phase = Phase::Idle;
     let mut last_press = Instant::now() - Duration::from_secs(10);
     let mut msg = MSG::default();
+    // Esc cancels, but only while a dictation is live: registered on demand so it never
+    // steals Esc from other apps the rest of the time.
+    let mut esc_on = false;
     loop {
+        let want_esc = match &phase {
+            Phase::Recording { .. } => true,
+            Phase::Processing { .. } => !CANCELLED.load(Ordering::SeqCst),
+            _ => false,
+        };
+        if want_esc != esc_on {
+            unsafe {
+                if want_esc {
+                    esc_on = RegisterHotKey(None, ESC_ID, HOT_KEY_MODIFIERS(0), VK_ESCAPE.0 as u32).is_ok();
+                    if !esc_on {
+                        crate::log!("RegisterHotKey FAILED 'Esc' (another app owns it?)");
+                    }
+                } else {
+                    let _ = UnregisterHotKey(None, ESC_ID);
+                    esc_on = false;
+                }
+            }
+        }
         let r = unsafe { GetMessageW(&mut msg, None, 0, 0) };
         if r.0 <= 0 {
             break;
         }
         match msg.message {
+            WM_HOTKEY if msg.wParam.0 as i32 == ESC_ID => {
+                phase = on_cancel(phase, &cfg, &mut ov);
+            }
             WM_HOTKEY => {
                 if last_press.elapsed() < Duration::from_millis(250) {
                     continue;
