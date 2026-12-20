@@ -33,6 +33,11 @@ pub struct Config {
     pub mute_file: String,
     /// Written while recording, so TTS tools can stay quiet.
     pub listening_lock: String,
+    /// Written right before a dictation is typed (time + character count, never the words), so an
+    /// agent hook can tell a spoken prompt from a typed one and answer out loud.
+    pub dictated_file: String,
+    /// PID of the process reading a reply out loud; it is stopped as soon as recording starts.
+    pub speaking_pid_file: String,
     /// Window classes that count as a terminal target.
     pub terminal_classes: Vec<String>,
 }
@@ -66,6 +71,8 @@ impl Default for Config {
             submit: true,
             mute_file: appdata_dir().join("mute").to_string_lossy().into(),
             listening_lock: format!("{temp}\\quiron-listening.lock"),
+            dictated_file: format!("{temp}\\10-4-dictated.json"),
+            speaking_pid_file: format!("{temp}\\10-4-speaking.pid"),
             terminal_classes: vec!["CASCADIA_HOSTING_WINDOW_CLASS".into()],
         }
     }

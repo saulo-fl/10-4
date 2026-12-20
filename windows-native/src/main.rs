@@ -452,6 +452,7 @@ fn on_press(phase: Phase, cfg: &Config, engine: &Arc<stt::Engine>, ov: &mut Over
                 };
             };
             let _ = std::fs::write(&cfg.listening_lock, std::process::id().to_string());
+            stop_speaking(cfg);
             CANCELLED.store(false, Ordering::SeqCst);
             let rec = audio::Recording::start(cfg.max_record_sec);
             ov.set_remaining(Some(cfg.max_record_sec));
@@ -601,7 +602,61 @@ fn process(
         crate::log!("cancelled by user, nothing sent");
         return false;
     }
-    terminal::inject(HWND(target as *mut _), &text, cfg.submit)
+    // Tell agent hooks this prompt was spoken (time + length only), before it lands.
+    let marked = !cfg.dictated_file.is_empty()
+        && std::fs::write(
+            &cfg.dictated_file,
+            format!(
+                "{{\"t\": {:.3}, \"chars\": {}}}",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs_f64())
+                    .unwrap_or(0.0),
+                text.trim().chars().count()
+            ),
+        )
+        .is_ok();
+    let ok = terminal::inject(HWND(target as *mut _), &text, cfg.submit);
+    if !ok && marked {
+        let _ = std::fs::remove_file(&cfg.dictated_file);
+    }
+    ok
+}
+
+/// Cut off a reply being read out loud (voice-reply/speak_reply.py) when the user starts talking.
+fn stop_speaking(cfg: &Config) {
+    if cfg.speaking_pid_file.is_empty() {
+        return;
+    }
+    let Some(pid) = std::fs::read_to_string(&cfg.speaking_pid_file)
+        .ok()
+        .and_then(|s| s.trim().parse::<u32>().ok())
+    else {
+        return;
+    };
+    let _ = std::fs::remove_file(&cfg.speaking_pid_file);
+    unsafe {
+        let Ok(h) = OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return;
+        };
+        // Only a Python speaker: never kill whatever process reused the PID.
+        let mut buf = [0u16; 512];
+        let mut len = buf.len() as u32;
+        let is_python = QueryFullProcessImageNameW(
+            h,
+            PROCESS_NAME_WIN32,
+            windows::core::PWSTR(buf.as_mut_ptr()),
+            &mut len,
+        )
+        .is_ok()
+            && String::from_utf16_lossy(&buf[..len as usize])
+                .to_ascii_lowercase()
+                .contains("python");
+        if is_python && TerminateProcess(h, 0).is_ok() {
+            crate::log!("voice reply stopped (pid {pid})");
+        }
+        let _ = CloseHandle(h);
+    }
 }
 
 /// Cancel button: drop the recording (or the pending transcription) without typing anything.

@@ -65,7 +65,28 @@ Logs: `%APPDATA%\10-4\10-4.log`. Mute: create the file named in `mute_file`.
 Test aids: `--demo-overlay <dir>` (PNG of each overlay state), `--transcribe <wav...>`, `--screen-test`,
 `--tab-colors <hwnd...>`, `--frame-test <hwnd> <ms>`.
 
-Not yet ported from the Python client: silencing a playing TTS reply on the first click.
+### Spoken replies (`voice-reply/`)
+
+When you *spoke* to the agent, it answers out loud with a one or two sentence summary; the full
+reply stays in the terminal. Typed prompts are never spoken. Works with Claude Code and Hermes Agent.
+
+1. Right before typing a dictation, 10-4 writes `%TEMP%\10-4-dictated.json` (time + character count).
+2. A prompt hook (Claude Code `UserPromptSubmit`, Hermes `pre_llm_call`) matches the incoming prompt
+   against it and asks the agent to end with a short `Voz:` / `Voice:` line.
+3. A reply hook (Claude Code `Stop`, Hermes `post_llm_call`) hands that line to a detached speaker
+   (played through Windows MCI), so the agent is never kept waiting. The audio comes from a TTS
+   server with one cloned voice per agent profile (`tts_server` + `voices` in `voice.json`; the server
+   answers `POST /hablar {"voz", "texto"}` with a WAV), or from edge-tts when no server voice is set.
+   The profile is the third argument of the hook command (`... reply hermes <profile>`) or the
+   `HERMES_HOME` profile folder.
+4. Pressing the talk button cuts the voice off at once (PID in `%TEMP%\10-4-speaking.pid`).
+
+Install: copy `speak_reply.py` to `%LOCALAPPDATA%\Programs\10-4\voice\`, create a venv there with
+`edge-tts`, then add the hooks (`<venv python> speak_reply.py prompt claude` / `reply claude` in
+`~/.claude/settings.json`; `speak_reply.py prompt hermes` / `reply hermes` under `hooks:` in Hermes'
+`config.yaml`, approved once with `hermes --accept-hooks`). Voice, rate and pitch:
+`%APPDATA%\10-4\voice.json`. Mute: create `%APPDATA%\10-4\voice-off`. Log (decisions and counts only):
+`%APPDATA%\10-4\voice.log`.
 
 ## How the Python client works (`windows/`, previous)
 
