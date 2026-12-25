@@ -40,6 +40,9 @@ pub struct Config {
     pub speaking_pid_file: String,
     /// Window classes that count as a terminal target.
     pub terminal_classes: Vec<String>,
+    /// Executable names of desktop chat apps (Electron/Chromium) that also count as a target, e.g.
+    /// "Hermes.exe". The text goes into the app's chat box, found through UI Automation.
+    pub app_targets: Vec<String>,
 }
 
 pub fn appdata_dir() -> PathBuf {
@@ -74,6 +77,7 @@ impl Default for Config {
             dictated_file: format!("{temp}\\10-4-dictated.json"),
             speaking_pid_file: format!("{temp}\\10-4-speaking.pid"),
             terminal_classes: vec!["CASCADIA_HOSTING_WINDOW_CLASS".into()],
+            app_targets: vec!["Hermes.exe".into()],
         }
     }
 }

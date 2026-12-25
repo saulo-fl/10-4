@@ -39,6 +39,16 @@ fn main() {
         println!("demo overlay -> {} {:?}", dir.display(), r);
         return;
     }
+    if args.get(1).map(String::as_str) == Some("--inject-test") {
+        // Test aid: type text into a window as a dictation would. `--inject-test <hwnd> <text> [submit]`
+        let cfg = Config::load();
+        terminal::start_tracking(cfg.terminal_classes.clone(), cfg.app_targets.clone());
+        let h = terminal::hwnd_from(args.get(2).and_then(|v| v.parse().ok()).unwrap_or(0));
+        let text = args.get(3).cloned().unwrap_or_default();
+        let submit = args.get(4).map(String::as_str) == Some("submit");
+        println!("is_app={} ok={}", terminal::is_app(h), terminal::inject(h, &text, submit));
+        return;
+    }
     if args.get(1).map(String::as_str) == Some("--frame-test") {
         // Test aid: show overlay + frame on a window for N ms, as when recording.
         unsafe {
@@ -93,7 +103,7 @@ fn main() {
     if args.get(1).map(String::as_str) == Some("--screen-test") {
         // Test aid: what screen context would be used for the topmost terminal.
         let cfg = Config::load();
-        terminal::start_tracking(cfg.terminal_classes.clone());
+        terminal::start_tracking(cfg.terminal_classes.clone(), cfg.app_targets.clone());
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         }
@@ -318,7 +328,7 @@ fn run_worker() -> i32 {
         }
     };
     MAIN_HWND.store(ov.hwnd.0 as isize, Ordering::SeqCst);
-    terminal::start_tracking(cfg.terminal_classes.clone());
+    terminal::start_tracking(cfg.terminal_classes.clone(), cfg.app_targets.clone());
 
     let mut ids = Vec::new();
     for (i, hk) in cfg.hotkeys.iter().enumerate() {
@@ -461,7 +471,10 @@ fn on_press(phase: Phase, cfg: &Config, engine: &Arc<stt::Engine>, ov: &mut Over
             if cfg.border_color {
                 terminal::set_border(target, Some(State::Rec.rgb()));
             }
-            {
+            let is_app = terminal::is_app(target);
+            if is_app {
+                crate::log!("target is a chat app: glossary only, no tab colour or screen context");
+            } else {
                 let t = target.0 as isize;
                 std::thread::spawn(move || {
                     unsafe {
@@ -477,7 +490,7 @@ fn on_press(phase: Phase, cfg: &Config, engine: &Arc<stt::Engine>, ov: &mut Over
                 });
             }
             let ctx = Arc::new(Mutex::new(Vec::new()));
-            if cfg.screen_context {
+            if cfg.screen_context && !is_app {
                 let (c2, t, lines) = (ctx.clone(), target.0 as isize, cfg.screen_context_lines);
                 std::thread::spawn(move || {
                     unsafe {

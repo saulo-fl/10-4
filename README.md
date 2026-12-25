@@ -6,14 +6,15 @@
 transcribed locally and delivered straight to the AI agent you were last working with, already
 submitted. No cloud, no subscription, no typing.
 
-Today it runs on Windows, from a mouse button to the terminal. The goal is to reach the agent
+Today it runs on Windows, from a mouse button to the terminal or to the
+[Hermes Agent](https://github.com/NousResearch/hermes-agent) desktop app. The goal is to reach the agent
 from anywhere: a phone, a smart device, any button you already carry.
 
 ## Clients
 
 | Client | Status | Trigger → destination |
 |---|---|---|
-| [`windows-native/`](windows-native) | ✅ Main client since Dec 2026 (Rust) | Mouse side button → last-used Windows Terminal window |
+| [`windows-native/`](windows-native) | ✅ Main client since Dec 2026 (Rust) | Mouse side button → last-used Windows Terminal window or Hermes desktop app |
 | [`windows/`](windows) | 🗄️ Previous client (Python), kept for reference | Same |
 | Phone | 💡 Idea | — |
 | Smart devices | 💡 Idea | — |
@@ -28,6 +29,9 @@ ten-four.exe              supervisor: keeps the worker alive, restarts it if it 
      └─ whisper-server    whisper.cpp engine (CPU or CUDA build), restarted if it crashes
 ```
 
+- **Where the words go:** to the window you used last, either a Windows Terminal window or the main
+  window of a desktop chat app (see [Desktop chat apps](#desktop-chat-apps-hermes-agent-desktop)).
+  Switching between them is just clicking on the one you want before you talk.
 - **Engine:** [whisper.cpp](https://github.com/ggml-org/whisper.cpp) `large-v3`, run as a supervised child
   process over localhost HTTP. If the engine crashes, dictation recovers in ~5 s. The same code runs on CPU
   or GPU: the folder you point `whisper_server` at decides (CPU release zip or CUDA release zip).
@@ -63,12 +67,42 @@ a 16-thread CPU.
 
 Logs: `%APPDATA%\10-4\10-4.log`. Mute: create the file named in `mute_file`.
 Test aids: `--demo-overlay <dir>` (PNG of each overlay state), `--transcribe <wav...>`, `--screen-test`,
-`--tab-colors <hwnd...>`, `--frame-test <hwnd> <ms>`.
+`--tab-colors <hwnd...>`, `--frame-test <hwnd> <ms>`, `--inject-test <hwnd> <text> [submit]` (types the
+text into a window exactly as a dictation would, without recording).
+
+### Desktop chat apps (Hermes Agent desktop)
+
+Besides terminals, 10-4 can dictate into the chat box of an Electron chat app. Out of the box it knows
+the Hermes Agent desktop app (`Hermes.exe`); the list lives in `app_targets` in `config.json`:
+
+```json
+"terminal_classes": ["CASCADIA_HOSTING_WINDOW_CLASS"],
+"app_targets": ["Hermes.exe"]
+```
+
+How it works:
+
+1. **Which window.** Electron windows share their class (`Chrome_WidgetWin_1`) with Chrome, VS Code and
+   others, so a window only counts if its process is one of `app_targets`. Tool windows (small
+   overlays, quick-entry boxes) are ignored.
+2. **Which box.** Through UI Automation, 10-4 finds the chat box (the edit element whose class contains
+   `composer`, so it works in any UI language). If the box lost focus (you clicked elsewhere in the app),
+   10-4 gives focus back and moves the caret to the end, so a draft you already typed is kept and the
+   dictation is added after it.
+3. **Typing.** Characters are posted to the app's Chromium content window. This works with the window
+   in the background and keeps accents and non-Latin letters intact.
+4. **Sending.** A full Enter key press (key down, character, key up): the chat box submits on key down,
+   not on the character alone, so the plain terminal trick does not work here.
+
+Differences from a terminal target in this version: no screen context (Whisper still gets the
+glossary) and no tab colour (the frame uses the default colour). Spoken replies work the same way,
+because they come from the agent's hooks, not from the window.
 
 ### Spoken replies (`voice-reply/`)
 
 When you *spoke* to the agent, it answers out loud with a one or two sentence summary; the full
-reply stays in the terminal. Typed prompts are never spoken. Works with Claude Code and Hermes Agent.
+reply stays on screen. Typed prompts are never spoken. Works with Claude Code and Hermes Agent, both in
+the terminal and in the Hermes desktop app (the desktop app runs the same hooks).
 
 1. Right before typing a dictation, 10-4 writes `%TEMP%\10-4-dictated.json` (time + character count).
 2. A prompt hook (Claude Code `UserPromptSubmit`, Hermes `pre_llm_call`) matches the incoming prompt
@@ -165,6 +199,8 @@ restarts it within 3 minutes.
 - **2026-12-10. Rust client.** The WebView2 overlay died silently and nothing restarted it (the watchdog
   only watched the daemon). Rewritten as one supervised Rust executable with whisper.cpp `large-v3`,
   screen context, per-monitor overlay and border tint.
+- **2026-12-25. Hermes desktop app as a target.** Dictation goes to the last-used window, terminal or
+  Hermes desktop app. Spoken replies, including per-profile voices, work there with no extra setup.
 
 ## Known issues
 
