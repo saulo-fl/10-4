@@ -11,6 +11,8 @@ use windows::core::*;
 
 static LAST_TERMINAL: AtomicIsize = AtomicIsize::new(0);
 static CLASSES: OnceLock<Vec<String>> = OnceLock::new();
+/// Lower-case executable names of chat apps that count as a target (e.g. "hermes.exe").
+static APPS: OnceLock<Vec<String>> = OnceLock::new();
 
 pub fn class_name(h: HWND) -> String {
     let mut buf = [0u16; 256];
@@ -43,8 +45,69 @@ fn is_terminal(h: HWND) -> bool {
     CLASSES.get().map(|v| v.iter().any(|x| *x == c)).unwrap_or(false)
 }
 
+/// File name of the process that owns `h`, lower case ("hermes.exe").
+fn exe_name(h: HWND) -> String {
+    use windows::Win32::System::Threading::*;
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+    if pid == 0 {
+        return String::new();
+    }
+    unsafe {
+        let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return String::new();
+        };
+        let mut buf = [0u16; 512];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).is_ok();
+        let _ = CloseHandle(p);
+        if !ok {
+            return String::new();
+        }
+        let full = String::from_utf16_lossy(&buf[..len as usize]);
+        full.rsplit('\\').next().unwrap_or("").to_ascii_lowercase()
+    }
+}
+
+/// Chromium content child of an Electron window (where keyboard input is delivered).
+fn render_widget(top: HWND) -> Option<HWND> {
+    let mut all: Vec<isize> = Vec::new();
+    unsafe {
+        let _ = EnumChildWindows(
+            Some(top),
+            Some(collect_child),
+            LPARAM(&mut all as *mut Vec<isize> as isize),
+        );
+    }
+    all.into_iter()
+        .map(|v| HWND(v as *mut _))
+        .find(|c| class_name(*c) == "Chrome_RenderWidgetHostHWND")
+}
+
+/// A main window of a listed chat app (Electron): visible, not a tool window (pet overlay,
+/// quick entry), with Chromium content inside.
+pub fn is_app(h: HWND) -> bool {
+    let Some(apps) = APPS.get() else { return false };
+    if apps.is_empty() || h.is_invalid() || !unsafe { IsWindowVisible(h) }.as_bool() {
+        return false;
+    }
+    if class_name(h) != "Chrome_WidgetWin_1" {
+        return false;
+    }
+    let ex = unsafe { GetWindowLongW(h, GWL_EXSTYLE) } as u32;
+    if ex & WS_EX_TOOLWINDOW.0 != 0 {
+        return false;
+    }
+    let exe = exe_name(h);
+    apps.iter().any(|a| *a == exe) && render_widget(h).is_some()
+}
+
+fn is_target(h: HWND) -> bool {
+    is_terminal(h) || is_app(h)
+}
+
 unsafe extern "system" fn on_foreground(_: HWINEVENTHOOK, _: u32, h: HWND, _: i32, _: i32, _: u32, _: u32) {
-    if is_terminal(h) && LAST_TERMINAL.swap(h.0 as isize, Ordering::SeqCst) != h.0 as isize {
+    if is_target(h) && LAST_TERMINAL.swap(h.0 as isize, Ordering::SeqCst) != h.0 as isize {
         crate::log!(
             "track: terminal active -> hwnd={} '{}'",
             h.0 as isize,
@@ -54,11 +117,12 @@ unsafe extern "system" fn on_foreground(_: HWINEVENTHOOK, _: u32, h: HWND, _: i3
 }
 
 /// Install the foreground hook. Must run on a thread with a message loop.
-pub fn start_tracking(classes: Vec<String>) {
+pub fn start_tracking(classes: Vec<String>, apps: Vec<String>) {
     let _ = CLASSES.set(classes);
+    let _ = APPS.set(apps.iter().map(|a| a.to_ascii_lowercase()).collect());
     unsafe {
         let fg = GetForegroundWindow();
-        if is_terminal(fg) {
+        if is_target(fg) {
             LAST_TERMINAL.store(fg.0 as isize, Ordering::SeqCst);
         }
         let hook = SetWinEventHook(
@@ -77,7 +141,7 @@ pub fn start_tracking(classes: Vec<String>) {
 }
 
 unsafe extern "system" fn collect_terminal(h: HWND, out: LPARAM) -> BOOL {
-    if is_terminal(h) {
+    if is_target(h) {
         unsafe { *(out.0 as *mut isize) = h.0 as isize };
         return FALSE;
     }
@@ -87,7 +151,7 @@ unsafe extern "system" fn collect_terminal(h: HWND, out: LPARAM) -> BOOL {
 /// The most recently focused terminal; falls back to the topmost visible one.
 pub fn target() -> Option<HWND> {
     let h = HWND(LAST_TERMINAL.load(Ordering::SeqCst) as *mut _);
-    if !h.is_invalid() && unsafe { IsWindow(Some(h)) }.as_bool() && is_terminal(h) {
+    if !h.is_invalid() && unsafe { IsWindow(Some(h)) }.as_bool() && is_target(h) {
         return Some(h);
     }
     let mut found: isize = 0;
@@ -116,6 +180,9 @@ fn inner_input(top: HWND) -> HWND {
 }
 
 pub fn inject(top: HWND, text: &str, submit: bool) -> bool {
+    if is_app(top) {
+        return inject_app(top, text, submit);
+    }
     let inner = inner_input(top);
     crate::log!(
         "injecting {} chars into hwnd={} (top={})",
@@ -141,6 +208,96 @@ pub fn inject(top: HWND, text: &str, submit: bool) -> bool {
             // CR through the character channel submits in TUIs; a bare VK_RETURN keydown is a newline.
             std::thread::sleep(std::time::Duration::from_millis(200));
             let _ = PostMessageW(Some(inner), WM_CHAR, WPARAM(0x0D), LPARAM(0));
+        }
+    }
+    true
+}
+
+/// Give keyboard focus to the chat box of an Electron chat app (UI Automation). The box is the
+/// edit element whose class mentions "composer" (Hermes desktop), so it works in any UI language.
+unsafe fn focus_chat_box(top: HWND) -> Result<bool> {
+    unsafe {
+        let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+        let uia: IUIAutomation = windows::Win32::System::Com::CoCreateInstance(
+            &CUIAutomation,
+            None,
+            windows::Win32::System::Com::CLSCTX_INPROC_SERVER,
+        )?;
+        let root = uia.ElementFromHandle(top)?;
+        let edit = uia.CreatePropertyCondition(
+            UIA_ControlTypePropertyId,
+            &VARIANT::from(UIA_EditControlTypeId.0),
+        )?;
+        let all = root.FindAll(TreeScope_Descendants, &edit)?;
+        for i in 0..all.Length()? {
+            let el = all.GetElement(i)?;
+            let cls = el.CurrentClassName().map(|b| b.to_string()).unwrap_or_default();
+            if !cls.contains("composer") || el.CurrentIsOffscreen().map(|b| b.as_bool()).unwrap_or(false) {
+                continue;
+            }
+            let had = el.CurrentHasKeyboardFocus().map(|b| b.as_bool()).unwrap_or(false);
+            if !had {
+                el.SetFocus()?;
+                // SetFocus puts the caret at the start; dictation goes after any draft.
+                std::thread::sleep(std::time::Duration::from_millis(80));
+                if let Ok(tp) = el.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId) {
+                    if let Ok(r) = tp.DocumentRange() {
+                        let _ = r.MoveEndpointByRange(TextPatternRangeEndpoint_Start, &r, TextPatternRangeEndpoint_End);
+                        let _ = r.Select();
+                    }
+                }
+            }
+            crate::log!("app: chat box found (had focus: {had})");
+            return Ok(true);
+        }
+        Ok(false)
+    }
+}
+
+/// Type into an Electron chat app: focus its chat box, post the characters to the Chromium
+/// content window, then a full Enter key press (the chat box submits on keydown, not on WM_CHAR).
+fn inject_app(top: HWND, text: &str, submit: bool) -> bool {
+    let Some(rw) = render_widget(top) else {
+        crate::log!("app: no Chromium content window");
+        return false;
+    };
+    match unsafe { focus_chat_box(top) } {
+        Ok(true) => {}
+        Ok(false) => {
+            crate::log!("app: chat box not found");
+            return false;
+        }
+        Err(e) => {
+            crate::log!("app: UI Automation failed: {e}");
+            return false;
+        }
+    }
+    crate::log!(
+        "injecting {} chars into app hwnd={} (top={})",
+        text.chars().count(),
+        rw.0 as isize,
+        top.0 as isize
+    );
+    unsafe {
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        // End key: caret after any draft (backs up the UIA selection, which not every box honours).
+        let end_sc = (0x4F << 16) | (1 << 24);
+        let _ = PostMessageW(Some(rw), WM_KEYDOWN, WPARAM(0x23), LPARAM(1 | end_sc));
+        let _ = PostMessageW(Some(rw), WM_KEYUP, WPARAM(0x23), LPARAM((1 | end_sc | (1 << 30) | (1u32 << 31) as isize) as isize));
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        for u in text.encode_utf16() {
+            if PostMessageW(Some(rw), WM_CHAR, WPARAM(u as usize), LPARAM(0)).is_err() {
+                crate::log!("inject: PostMessage failed");
+                return false;
+            }
+        }
+        if submit {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            let sc = 0x1C << 16; // Enter scan code
+            let _ = PostMessageW(Some(rw), WM_KEYDOWN, WPARAM(0x0D), LPARAM(1 | sc));
+            let _ = PostMessageW(Some(rw), WM_CHAR, WPARAM(0x0D), LPARAM(1 | sc));
+            let up = (1 | sc | (1 << 30) | (1u32 << 31) as isize) as isize;
+            let _ = PostMessageW(Some(rw), WM_KEYUP, WPARAM(0x0D), LPARAM(up));
         }
     }
     true
